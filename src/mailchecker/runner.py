@@ -7,7 +7,7 @@ import datetime as dt
 import logging
 from collections.abc import Callable
 
-from .checks import bimi, blocklists, dkim, dmarc, domain, mta_sts, mx, nameservers, posture, smtp, spf
+from .checks import bimi, blocklists, cname, dkim, dmarc, domain, mta_sts, mx, nameservers, posture, smtp, spf
 from .config import Settings
 from .context import Ctx, RunState
 from .dns import DNS, DohBackend, SystemBackend
@@ -28,7 +28,9 @@ def build_run(settings: Settings, http: Http) -> RunState:
         bl = DNS(SystemBackend(settings.dnsbl_resolvers, timeout=settings.dns_timeout), timeout=settings.dns_timeout)
     else:
         bl = main
-    return RunState(settings=settings, dns=main, dnsbl_dns=bl, http=http)
+    from .whois import Whois
+
+    return RunState(settings=settings, dns=main, dnsbl_dns=bl, http=http, whois=Whois(port=settings.whois_port))
 
 
 async def _guard(ctx: Ctx, name: str, coro) -> None:
@@ -71,6 +73,7 @@ async def evaluate(run: RunState, domain_name: str, index: int = 0,
         _guard(ctx, "mta_sts", mta_sts.run(ctx)),
         _guard(ctx, "dnssec", nameservers.run_dnssec(ctx)),
         _guard(ctx, "bimi", bimi.run(ctx)),  # after DMARC: it checks DMARC enforcement
+        _guard(ctx, "cname", cname.run(ctx)),  # after nameservers: uses their probes
     )
     await _guard(ctx, "tls_rpt", mta_sts.run_tls_rpt(ctx))
 

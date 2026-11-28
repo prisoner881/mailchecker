@@ -68,7 +68,8 @@ _KEY_INFO = {
     "provider", "network_owner", "inherited", "subdomain_policy", "softfail_all", "cloud_tenant", "wildcard",
     "partial", "zone", "unsigned", "dane", "implicit_mx", "no_mx", "ruf", "zones_unavailable", "public_resolver",
     "relay_inconclusive", "direct_skipped", "missing", "sender_id", "macros", "rdap_unavailable",
-    "lookup_count", "void_count", "banner_ptr", "uceprotect3", "legacy_policy", "no_vmc",
+    "lookup_count", "void_count", "banner_ptr", "uceprotect3", "legacy_policy", "no_vmc", "alias",
+    "primary_not_in_ns", "mark_type", "no_expiry", "score_senderscore",
 }
 
 

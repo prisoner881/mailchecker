@@ -1,0 +1,87 @@
+import asyncio
+import datetime as dt
+
+from helpers import make_ctx, run, status_of
+
+from mailchecker import whois
+from mailchecker.checks import cname, domain, nameservers
+from mailchecker.whois import Whois, parse, parse_date
+
+
+def test_parse_common_formats():
+    assert parse_date("2027-01-31T04:00:00Z").date() == dt.date(2027, 1, 31)
+    assert parse_date("31-Jan-2027").date() == dt.date(2027, 1, 31)
+    assert parse_date("2027.03.01").date() == dt.date(2027, 3, 1)
+    assert parse_date("31.1.2027").date() == dt.date(2027, 1, 31)
+    assert parse_date("2027-03-01 00:00:00 (UTC)") is not None
+    info = parse("Domain Name: EXAMPLE.TEST\nRegistry Expiry Date: 2027-05-01T00:00:00Z\n"
+                 "Domain Status: clientHold https://icann.org/epp#clientHold\n")
+    assert info["expires"].year == 2027 and "client hold" in info["statuses"]
+    assert parse("No match for domain \"NOPE.TEST\".")["not_found"] is True
+    assert parse("paid-till:     2027-02-02T21:00:00Z\nstate: REGISTERED, DELEGATED")["expires"].month == 2
+
+
+def test_lookup_follows_iana_referral(monkeypatch):
+    monkeypatch.setattr(whois, "IANA_WHOIS", "127.0.0.1")
+    monkeypatch.setattr(whois, "SPACING", 0)
+
+    async def handle(reader, writer):
+        q = (await reader.readline()).decode().strip()
+        if q == "test":
+            writer.write(b"refer:        127.0.0.1\n")
+        else:
+            writer.write(b"Domain: example.test\nExpiry date:  01-Jan-2020\nStatus: ok\n")
+        await writer.drain()
+        writer.close()
+
+    async def go():
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            ctx = make_ctx({}, domain="example.test", rdap=False, whois=True, whois_port=port)
+            await domain.registration(ctx)
+            return ctx.check("domain")
+
+    c = asyncio.run(go())
+    assert status_of(c, "expired") == "FAIL"
+    assert c.data["registration_source"].startswith("whois")
+
+
+def test_whois_unreachable_is_info():
+    async def go():
+        ctx = make_ctx({}, domain="example.test", rdap=False, whois=True, whois_port=1)
+        ctx.run.whois = Whois(port=1, timeout=1)
+        whois.SPACING, old = 0, whois.SPACING
+        try:
+            await domain.registration(ctx)
+        finally:
+            whois.SPACING = old
+        return ctx.check("domain")
+
+    assert status_of(asyncio.run(go()), "rdap_unavailable") == "INFO"
+
+
+def test_cname_apex_alias_and_delegations():
+    ctx = make_ctx({"target.test": {"TXT": ["x"]}, "ns1.real.test": {"A": ["8.8.8.8"]}},
+                   cnames={"example.com": "target.test", "_dmarc.example.com": "dmarc.provider.test",
+                           "ns1.example.com": "ns1.real.test"})
+    ctx.check("nameservers").data["hosts"] = ["ns1.example.com"]
+    c = run(cname.run(ctx))
+    assert status_of(c, "apex_cname") == "FAIL"
+    assert status_of(c, "alias") == "INFO"
+    assert status_of(c, "ns_alias") == "WARN"
+    assert c.confidence == "medium"  # no authoritative view in tests
+
+
+def test_subdomain_alias_warns():
+    ctx = make_ctx({"target.test": {"TXT": ["x"]}}, domain="mail.example.com",
+                   cnames={"mail.example.com": "target.test"})
+    assert status_of(run(cname.run(ctx)), "domain_alias") == "WARN"
+
+
+def test_hidden_primary_noted_without_direct_queries():
+    zone = {"example.com": {"SOA": ["hidden.example.net hostmaster.example.com 2026010101 7200 900 1209600 3600"],
+                            "NS": ["ns1.example.com", "ns2.example.com"]},
+            "ns1.example.com": {"A": ["8.8.8.8"]}, "ns2.example.com": {"A": ["9.9.9.9"]}}
+    c = run(nameservers.run(make_ctx(zone)))
+    assert status_of(c, "primary_not_in_ns") == "INFO"

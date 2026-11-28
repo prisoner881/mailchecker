@@ -46,11 +46,14 @@ class Settings:
     dkim_ct: bool = False  # certificate transparency search for DKIM selectors
     dkim_selectors: list[str] = field(default_factory=list)  # always tried
     dkim_brute: bool = True  # try the built-in common-selector list
+    whois: bool = True  # port-43 WHOIS when RDAP has no registration data
+    bimi_roots: str = ""  # extra PEM file of trusted BIMI roots
 
     # SMTP
     helo_name: str = ""
     smtp_timeout: float = 15.0
     smtp_port: int = 25  # only changed by tests
+    whois_port: int = 43  # only changed by tests
     max_mx: int = 5  # MX hosts probed per domain
     smtp_canary: str = "gmail-smtp-in.l.google.com"  # port-25 egress test target
     relay_from: str = "mailchecker-probe@example.com"
@@ -87,6 +90,8 @@ class Settings:
         s.relay_to = os.environ.get("MAILCHECKER_RELAY_TO", s.relay_to) or s.relay_to
         s.dkim_ct = _env_bool("MAILCHECKER_DKIM_CT", s.dkim_ct)
         s.rdap = _env_bool("MAILCHECKER_RDAP", s.rdap)
+        s.whois = _env_bool("MAILCHECKER_WHOIS", s.whois)
+        s.bimi_roots = os.environ.get("MAILCHECKER_BIMI_ROOTS", "").strip()
         s.dkim_selectors = _env_list("MAILCHECKER_DKIM_SELECTORS")
         s.spamhaus_dqs_key = os.environ.get("MAILCHECKER_SPAMHAUS_DQS_KEY", "").strip()
         s.abusix_key = os.environ.get("MAILCHECKER_ABUSIX_KEY", "").strip()

@@ -115,6 +115,7 @@ class CheckResult:
 CHECK_ORDER = [
     ("domain", "Domain"),
     ("nameservers", "Nameservers"),
+    ("cname", "CNAME"),
     ("dnssec", "DNSSEC"),
     ("mx", "MX"),
     ("spf", "SPF"),

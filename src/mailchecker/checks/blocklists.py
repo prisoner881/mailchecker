@@ -36,6 +36,8 @@ class Zone:
     soft: tuple[str, ...] = ()  # listing codes reported as WARN (policy lists, low-confidence lists)
     test: str = "127.0.0.2"  # an entry the zone always lists ("" = no health test)
     ipv6: bool = False
+    ipv4: bool = True
+    score: bool = False  # a reputation score (127.0.4.<0-100>), not a listing
     key_env: str = ""  # needs an API key; zone contains {key}
     homepage: str = ""
 
@@ -71,6 +73,45 @@ ZONES: tuple[Zone, ...] = (
          homepage="https://www.backscatterer.org/"),
     Zone("hostkarma", "Hostkarma (black)", "hostkarma.junkemailfilter.com", "ip", severity="WARN",
          listed=("127.0.0.2", "127.0.0.4"), soft=("127.0.0.4",), homepage="https://wiki.junkemailfilter.com/"),
+    # Smaller and specialised lists. Each was confirmed to answer its test
+    # entry correctly on 2026-11-28, or (where marked) refuses public
+    # resolvers and is only usable through your own resolver.
+    Zone("0spam", "0SPAM", "bl.0spam.org", "ip", severity="WARN", homepage="https://0spam.org/"),
+    Zone("0spam_rbl", "0SPAM RBL", "rbl.0spam.org", "ip", severity="WARN", homepage="https://0spam.org/"),
+    Zone("sem_black", "SEM BLACK", "bl.spameatingmonkey.net", "ip", severity="WARN",
+         homepage="https://spameatingmonkey.com/"),
+    Zone("sem_backscatter", "SEM BACKSCATTER", "backscatter.spameatingmonkey.net", "ip", severity="INFO",
+         homepage="https://spameatingmonkey.com/"),
+    Zone("sem_ipv6", "SEM IPv6BL", "bl.ipv6.spameatingmonkey.net", "ip", severity="WARN", ipv6=True, ipv4=False,
+         test="", homepage="https://spameatingmonkey.com/"),
+    Zone("suomispam", "Suomispam Reputation", "bl.suomispam.net", "ip", severity="WARN",
+         homepage="https://suomispam.net/"),
+    Zone("zapbl", "ZapBL", "dnsbl.zapbl.net", "ip", severity="WARN", homepage="https://zapbl.net/"),
+    Zone("mailspike_z", "Mailspike Z (zero reputation)", "z.mailspike.net", "ip", severity="WARN",
+         homepage="https://mailspike.org/"),
+    Zone("jippg", "JIPPG", "mail-abuse.blacklist.jippg.org", "ip", severity="WARN",
+         homepage="https://www.jippg.org/"),
+    Zone("kempt", "KEMPTBL", "dnsbl.kempt.net", "ip", severity="WARN", homepage="https://www.kempt.net/"),
+    Zone("schulte", "Schulte", "rbl.schulte.org", "ip", severity="WARN", homepage="https://rbl.schulte.org/"),
+    Zone("nosolicitado", "NoSolicitado", "bl.nosolicitado.org", "ip", severity="WARN",
+         homepage="https://www.nosolicitado.org/"),
+    Zone("fabel", "Fabel Sources", "spamsources.fabel.dk", "ip", severity="WARN",
+         homepage="https://www.spamsources.fabel.dk/"),
+    Zone("anonmails", "Anonmails DNSBL", "spam.dnsbl.anonmails.de", "ip", severity="WARN",
+         homepage="https://anonmails.de/dnsbl.php"),
+    Zone("servicesnet", "Services.net (country list)", "korea.services.net", "ip", severity="INFO",
+         homepage="https://korea.services.net/"),
+    Zone("torexit", "Tor exit nodes", "torexit.dan.me.uk", "ip", severity="INFO", listed=("127.0.0.100",),
+         homepage="https://www.dan.me.uk/dnsbl"),
+    # These refuse queries from public resolvers (own resolver needed).
+    Zone("spamrats_dyna", "Spamrats Dyna (dynamic address)", "dyna.spamrats.com", "ip", severity="WARN",
+         listed=("127.0.0.36",), test="", homepage="https://www.spamrats.com/"),
+    Zone("spamrats_noptr", "Spamrats NoPtr (no reverse DNS)", "noptr.spamrats.com", "ip", severity="WARN",
+         listed=("127.0.0.37",), test="", homepage="https://www.spamrats.com/"),
+    Zone("spamrats_spam", "Spamrats Spam", "spam.spamrats.com", "ip", severity="WARN",
+         listed=("127.0.0.38",), test="", homepage="https://www.spamrats.com/"),
+    Zone("senderscore", "Sender Score (reputation)", "score.senderscore.com", "ip", score=True,
+         refused=("127.255.255.255",), test="", homepage="https://senderscore.org/"),
     Zone("abusix", "Abusix Mail Intelligence", "{key}.combined.mail.abusix.zone", "ip", ipv6=True,
          key_env="abusix_key", homepage="https://lookup.abusix.com/"),
     # Domain lists
@@ -121,17 +162,29 @@ def zone_name(ctx: Ctx, z: Zone) -> str:
 
 
 def classify(z: Zone, records: list[str]) -> str:
-    """listed | refused | clean."""
+    """listed | refused | clean | score."""
     codes = [r for r in records if r.startswith("127.")]
     if not codes:
         return "clean"
     if any(r in z.refused for r in codes):
         return "refused"
+    if z.score:
+        return "score" if any(r.startswith("127.0.4.") for r in codes) else "clean"
     if z.listed:
         return "listed" if any(r in z.listed for r in codes) else "clean"
     if all(r in z.ignore for r in codes):
         return "clean"
     return "listed"
+
+
+def score_value(records: list[str]) -> int | None:
+    for r in records:
+        if r.startswith("127.0.4."):
+            try:
+                return max(0, min(100, int(r.rsplit(".", 1)[1])))
+            except ValueError:
+                return None
+    return None
 
 
 def query_name(ctx: Ctx, z: Zone, target: str) -> str:
@@ -147,10 +200,15 @@ async def health(ctx: Ctx, dns_: DNS) -> dict[str, tuple[bool, str]]:
         out: dict[str, tuple[bool, str]] = {}
 
         async def test(z: Zone):
-            if z.kind == "ip":
+            if z.kind == "ip" and z.ipv4:
                 neg = await dns_.query(query_name(ctx, z, "127.0.0.1"), "A")
-                if classify(z, neg.records) == "listed":
+                state = classify(z, neg.records)
+                if state in ("listed", "score"):
                     return z.key, (False, "lists 127.0.0.1 (answers for everything)")
+                if state == "refused":
+                    return z.key, (False, f"refuses queries from this resolver ({', '.join(neg.records)})")
+                if neg.failed:
+                    return z.key, (False, f"not answering ({neg.rcode})")
             if not z.test:
                 return z.key, (True, "no test entry")
             pos = await dns_.query(query_name(ctx, z, z.test), "A")
@@ -204,7 +262,7 @@ async def run(ctx: Ctx) -> CheckResult:
     for z in usable:
         if z.kind == "ip":
             for ip, role in ips:
-                if ":" in ip and not z.ipv6:
+                if (":" in ip and not z.ipv6) or (":" not in ip and not z.ipv4):
                     continue
                 lookups.append((z, ip, role))
         else:
@@ -222,7 +280,7 @@ async def run(ctx: Ctx) -> CheckResult:
         return z, target, role, state, a.records, reason
 
     results = await asyncio.gather(*(look(*lk) for lk in lookups))
-    listings, refused, errors = [], [], []
+    listings, refused, errors, scores = [], [], [], []
     from ..models import Status
 
     for z, target, role, state, codes, reason in results:
@@ -237,6 +295,15 @@ async def run(ctx: Ctx) -> CheckResult:
                 and sev == "WARN" else ""
             c.add(f"listed_{z.key}", Status(sev), f"{what} is listed on {z.name}{policy}",
                   (reason + " " if reason else "") + (f"Lookup/delist: {z.homepage}" if z.homepage else ""))
+        elif state == "score":
+            val = score_value(codes)
+            if val is not None:
+                scores.append({"zone": z.name, "ip": target, "role": role, "score": val})
+                if val < 70:
+                    c.warn(f"score_{z.key}", f"{role} address {target} has a poor {z.name.split(' (')[0]} of "
+                           f"{val}/100", "Scores under 70 are commonly filtered; 80+ is considered good.")
+                else:
+                    c.info(f"score_{z.key}", f"{role} address {target}: {z.name.split(' (')[0]} {val}/100")
         elif state == "refused":
             refused.append(z.name)
         elif state == "error":
@@ -260,5 +327,6 @@ async def run(ctx: Ctx) -> CheckResult:
         zones_used=[z.name for z in usable],
         zones_unavailable=unusable,
         listings=listings,
+        reputation_scores=scores,
     )
     return c

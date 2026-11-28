@@ -42,3 +42,35 @@ def test_listing_found_and_dead_zone_skipped(monkeypatch):
     assert [l["target"] for l in c.data["listings"]] == ["1.1.1.1"]
     assert "Dead list" in c.data["zones_unavailable"]
     assert c.data["zones_used"] == ["Good list", "Domain list"]
+
+
+def test_sender_score_and_ipv6_only_zone(monkeypatch):
+    zones = (
+        Zone("score", "Score (reputation)", "score.test", "ip", score=True, refused=("127.255.255.255",), test=""),
+        Zone("v6", "V6 list", "v6.test", "ip", ipv6=True, ipv4=False, test=""),
+    )
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    zone = {"1.1.1.1.score.test": {"A": ["127.0.4.42"]}, "8.8.8.8.score.test": {"A": ["127.0.4.95"]}}
+    ctx = make_ctx(zone, blocklists=True)
+    ctx.check("mx").data["ips"] = ["1.1.1.1", "8.8.8.8"]
+    c = run(blocklists.run(ctx))
+    scores = {s["ip"]: s["score"] for s in c.data["reputation_scores"]}
+    assert scores == {"1.1.1.1": 42, "8.8.8.8": 95}
+    assert status_of(c, "score_score") == "WARN"
+    assert c.data["listings"] == []
+    assert not any(n.startswith("1.1.1.1.v6") for n, _ in ctx.dns.backend.asked)
+
+
+def test_zone_refusing_health_probe_is_unusable(monkeypatch):
+    zones = (Zone("ref", "Refuser", "ref.test", "ip", refused=("127.255.255.255",), test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    ctx = make_ctx({"1.0.0.127.ref.test": {"A": ["127.255.255.255"]}}, blocklists=True)
+    c = run(blocklists.run(ctx))
+    assert "Refuser" in c.data["zones_unavailable"]
+
+
+def test_ipv4_mapped_reversal_has_no_dots_inside_labels():
+    from mailchecker.dns import reverse_ip
+
+    labels = reverse_ip("::ffff:7f00:2").split(".")
+    assert len(labels) == 32 and all(len(x) == 1 for x in labels)

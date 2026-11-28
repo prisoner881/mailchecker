@@ -343,8 +343,8 @@ def reverse_ip(ip: str) -> str:
     """Label form used by DNSBLs: 1.2.3.4 -> 4.3.2.1; IPv6 -> nibbles."""
     addr = ipaddress.ip_address(ip)
     if addr.version == 4:
-        return ".".join(reversed(ip.split(".")))
-    return ".".join(reversed(addr.exploded.replace(":", "")))
+        return ".".join(reversed(str(addr).split(".")))
+    return ".".join(reversed(addr.packed.hex()))  # nibbles; safe for IPv4-mapped forms
 
 
 # Well-known public recursive resolvers. Several blocklists refuse queries

@@ -5,6 +5,47 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.0 — 2026-11-28
+
+### Added
+- **CNAME check** (new report row and CSV columns `cname_status`,
+  `cname_findings`): flags a CNAME at a registered domain's apex, a subdomain
+  that is an alias (it silently uses the target's MX and SPF), and nameservers
+  that are aliases. Mail-related names delegated by CNAME are reported as
+  information. When direct queries are possible, the zone's own nameservers
+  are asked about multiple CNAMEs and CNAMEs alongside other records.
+- **Primary nameserver listed at the parent:** the SOA's primary must appear
+  in the parent zone's NS set. Without direct queries, it is compared with
+  the zone's NS records instead.
+- **WHOIS fallback** (port 43) for registration data when a registry has no
+  RDAP. The server is discovered through IANA, and the registrar's server is
+  followed. Parses expiry dates in the common registry formats and the
+  status values. `--no-whois` / `MAILCHECKER_WHOIS=0` turn it off.
+- **19 more blocklists:** 0SPAM (BL, RBL), Spam Eating Monkey (BLACK,
+  BACKSCATTER, IPv6), Suomispam, ZapBL, Mailspike Z, JIPPG, KEMPTBL, Schulte,
+  NoSolicitado, Fabel Sources, Anonmails, Services.net, Tor exit nodes, and
+  Spamrats (Dyna, NoPtr, Spam). 37 IP lists in all.
+- **Sender Score reputation**, reported as a score (WARN under 70) in
+  `reputation_scores`.
+- **BIMI logo validation** against the official SVG Tiny Portable/Secure
+  RELAX NG schema (bundled; new dependency `lxml`), with plain-language
+  hints. The parser does not expand entities or fetch anything.
+- **BIMI mark certificate chain validation** against the bundled roots of
+  the BIMI Group's recognized Mark Verifying Authorities, checking
+  signatures, validity periods and CA flags. `--bimi-roots FILE` /
+  `MAILCHECKER_BIMI_ROOTS` add roots.
+- **BIMI certificate logo:** the logo embedded in the mark certificate is
+  extracted, validated, and compared with the `l=` logo. The certificate
+  type (VMC or CMC) and mark type are reported.
+
+### Changed
+- The blocklist health check also sets aside a list that refuses, or fails
+  to answer, the 127.0.0.1 probe. Lists without a test entry previously
+  slipped through.
+
+### Fixed
+- Blocklist lookups of IPv4-mapped IPv6 addresses built an invalid query name.
+
 ## 0.1.0 — 2026-11-28
 
 First release.

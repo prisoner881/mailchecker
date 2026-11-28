@@ -40,7 +40,13 @@ def line(rep: DomainReport, name: str) -> str:
     if c.skipped and not c.findings:
         return c.skipped
     if name == "domain":
-        return f"registration expires {d['expires'][:10]}" if d.get("expires") else ""
+        if not d.get("expires"):
+            return ""
+        src = d.get("registration_source", "rdap")
+        return f"registration expires {d['expires'][:10]}" + ("" if src == "rdap" else f" [{src}]")
+    if name == "cname":
+        al = d.get("aliases") or {}
+        return ", ".join(f"{k} -> {v}" for k, v in al.items())
     if name == "nameservers":
         return ", ".join(d.get("hosts") or [])
     if name == "dnssec":

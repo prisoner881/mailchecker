@@ -105,6 +105,9 @@ async def run(ctx: Ctx) -> CheckResult:
 
     if ctx.settings.passive or not ctx.dns.supports_direct:
         why = "--passive" if ctx.settings.passive else "--dns doh"
+        if soa and soa["mname"] not in hosts:
+            c.info("primary_not_in_ns", f"Primary nameserver {soa['mname']} named in the SOA is not among the NS "
+                   "records (a hidden primary?); the parent's list could not be checked")
         c.info("direct_skipped", f"Direct nameserver queries skipped ({why}): authority, serials, delegation, "
                "zone transfer and open recursion not tested")
         if not c.problems():
@@ -180,6 +183,14 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
         if not parent_ns:
             return
         c.data["parent_ns"] = sorted(parent_ns)
+        mname = (c.data.get("soa") or {}).get("mname")
+        if mname:
+            if mname in parent_ns:
+                c.ok("primary_at_parent", f"Primary nameserver {mname} (SOA) is listed at the parent")
+            else:
+                c.warn("primary_not_at_parent", f"Primary nameserver {mname} named in the SOA is not listed at "
+                       "the parent zone", "Expected for a deliberately hidden primary; otherwise the SOA "
+                       "names the wrong server.")
         child = set(hosts)
         if parent_ns != child:
             only_p, only_c = sorted(parent_ns - child), sorted(child - parent_ns)

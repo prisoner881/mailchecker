@@ -16,6 +16,7 @@ dependencies = [
     "rich>=13",
     "tldextract>=5.1",
     "python-dotenv>=1.0",
+    "lxml>=5",  # BIMI logo validation against the SVG Tiny PS schema
 ]
 
 [project.optional-dependencies]
@@ -31,7 +32,7 @@ version = { attr = "mailchecker.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-mailchecker = ["data/*.txt"]
+mailchecker = ["data/*.txt", "data/*.rng", "data/*.pem"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -44,34 +44,61 @@ def _parse_date(s: str) -> dt.datetime | None:
         return None
 
 
+async def _whois(ctx: Ctx, reg: str) -> dict | None:
+    from ..whois import Whois
+
+    if ctx.run.whois is None:
+        ctx.run.whois = Whois(port=ctx.settings.whois_port)
+    return await ctx.run.whois.lookup(reg)
+
+
 async def registration(ctx: Ctx) -> None:
     c = ctx.check("domain")
-    if not ctx.settings.rdap:
+    if not ctx.settings.rdap and not ctx.settings.whois:
         return
     reg = org_domain(ctx.domain)
-    obj = await rdap.fetch(ctx.http, f"domain/{reg}")
-    if not obj:
-        c.info("rdap_unavailable", f"No RDAP registration data for {reg} (registry may not offer RDAP)")
-        return
-    statuses = [s.lower() for s in obj.get("status") or []]
+    statuses: list[str] = []
     expires = None
-    for ev in obj.get("events") or []:
-        if ev.get("eventAction") == "expiration":
-            expires = _parse_date(ev.get("eventDate", ""))
-    c.data.update(registered_domain=reg, registry_status=statuses,
+    source = ""
+    obj = await rdap.fetch(ctx.http, f"domain/{reg}") if ctx.settings.rdap else None
+    if obj:
+        source = "rdap"
+        statuses = [s.lower() for s in obj.get("status") or []]
+        for ev in obj.get("events") or []:
+            if ev.get("eventAction") == "expiration":
+                expires = _parse_date(ev.get("eventDate", ""))
+    elif ctx.settings.whois:
+        info = await _whois(ctx, reg)
+        if info and info.get("not_found"):
+            c.warn("not_registered", f"WHOIS ({info['server']}) reports {reg} as not registered")
+            c.data.update(registered_domain=reg, registration_source="whois")
+            return
+        if info and (info.get("expires") or info.get("statuses")):
+            source = f"whois ({info['server']})"
+            statuses = info.get("statuses") or []
+            expires = info.get("expires")
+    if not source:
+        how = "RDAP or WHOIS" if ctx.settings.whois else "RDAP"
+        c.info("rdap_unavailable", f"No registration data for {reg} from {how}",
+               "The registry may offer neither, publish no expiry date, or port 43 may be blocked here.")
+        return
+    c.data.update(registered_domain=reg, registry_status=statuses, registration_source=source,
                   expires=expires.isoformat() if expires else None)
     for key, msg in BAD_STATUSES.items():
-        if key in statuses:
+        if key in statuses or key.replace(" ", "") in statuses:
             c.fail("status_" + key.replace(" ", "_"), f"{reg}: {msg}; mail to and from it will fail")
     if expires:
         now = dt.datetime.now(dt.timezone.utc)
         days = (expires - now).days
         c.data["days_to_expiry"] = days
+        via = "" if source == "rdap" else f" (from {source})"
         if days < 0:
-            c.fail("expired", f"Registration of {reg} expired {-days} days ago ({expires.date()})")
+            c.fail("expired", f"Registration of {reg} expired {-days} days ago ({expires.date()}){via}")
         elif days < 30:
-            c.warn("expiring", f"Registration of {reg} expires in {days} days ({expires.date()})")
+            c.warn("expiring", f"Registration of {reg} expires in {days} days ({expires.date()}){via}")
         else:
-            c.ok("expiry", f"Registration of {reg} valid until {expires.date()} ({days} days)")
-    if not any("transfer prohibited" in s for s in statuses):
+            c.ok("expiry", f"Registration of {reg} valid until {expires.date()} ({days} days){via}")
+    elif source:
+        c.info("no_expiry", f"Registration data for {reg} ({source}) has no expiry date")
+    if statuses and not any("transfer prohibited" in s or "transferprohibited" in s for s in statuses):
         c.info("no_transfer_lock", f"{reg} has no transfer lock (clientTransferProhibited)")

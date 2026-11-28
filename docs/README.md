@@ -12,8 +12,9 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **SPF evaluated as receivers evaluate it.** The 10-lookup and 2-void-lookup limits are counted across the whole nested include/redirect tree. Include loops and include targets without an SPF record are detected.
 * **Domains that send no mail are still checked.** A domain without MX records can still be used to spoof mail. The tool checks that it publishes `v=spf1 -all` and DMARC `p=reject`.
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
+* **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.1.0** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.1.0`. `mailchecker --version` prints that line too.
+Current version: **0.2.0** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.0`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -34,7 +35,7 @@ pip install -e .            # or: pip install -e '.[dev]' for the tests
 cp .env.example .env        # optional: keys and settings
 ```
 
-Dependencies: `dnspython`, `httpx`, `cryptography`, `rich`, `tldextract`, `python-dotenv`.
+Dependencies: `dnspython`, `httpx`, `cryptography`, `rich`, `tldextract`, `python-dotenv`, `lxml`.
 
 ## Usage
 
@@ -62,8 +63,9 @@ Input files may be CSV (the first column is used, and a `Domain` or `Domain Name
 
 | Check | What is tested |
 |---|---|
-| **Domain** | Exists in DNS. RDAP registration data: expiry (warns under 30 days), suspension holds (`clientHold`, `serverHold`), redemption/pending delete, transfer lock. |
-| **Nameservers** | At least two, all resolving to public addresses, not all in one /24. Each is queried directly: responding, authoritative (no lame delegation), SOA serials in sync. The parent's delegation is compared with the zone's NS set, and glue records are checked. Open recursion and open zone transfer (AXFR) are tested. SOA refresh/retry/expire/negative-TTL values are checked against common recommendations. |
+| **Domain** | Exists in DNS. Registration data from RDAP, or from port-43 WHOIS when the registry has no RDAP service: expiry (warns under 30 days), suspension holds (`clientHold`, `serverHold`), redemption/pending delete, transfer lock. |
+| **Nameservers** | At least two, all resolving to public addresses, not all in one /24. Each is queried directly: responding, authoritative (no lame delegation), SOA serials in sync. The parent's delegation is compared with the zone's NS set, and glue records are checked. Open recursion and open zone transfer (AXFR) are tested. The primary nameserver named in the SOA must be listed at the parent. SOA refresh/retry/expire/negative-TTL values are checked against common recommendations. |
+| **CNAME** | CNAME misuse on the names mail depends on: the domain itself, `_dmarc`, `_mta-sts`, `mta-sts`, `_smtp._tls` and `default._bimi`. Fails a CNAME at a registered domain's apex. Warns when a subdomain is an alias, since it then silently uses the target's MX and SPF. Warns when a nameserver is an alias. When direct queries are possible, the zone's own nameservers are asked whether a name has several CNAMEs, or a CNAME alongside other records (resolvers hide both). Delegations by CNAME, for example DMARC hosted by a provider, are reported as information. |
 | **DNSSEC** | DS at the parent and DNSKEY in the zone. Flags a broken chain (DS without DNSKEY) or an unanchored zone (DNSKEY without DS). Reports validation status when the resolver validates. Reports DANE TLSA records for the MX hosts. |
 | **MX** | Records well-formed. Null MX (RFC 7505), including null MX wrongly mixed with other records. No MX but an address record (mail falls back to it: "implicit MX"). MX hosts that don't exist, are aliases (CNAME), are IP literals, or resolve to private addresses. Forward-confirmed reverse DNS for every MX address. Identifies the inbound mail service. |
 | **SPF** | Exactly one record, syntax, unknown mechanisms. 10-lookup limit and 2-void-lookup limit across the whole include/redirect tree. Include loops. Include/redirect targets with no or multiple SPF records. Duplicate includes. More than 10 MX names behind an `mx` term. Deprecated `ptr`. Terms after `all` (never evaluated). `redirect` ignored because of `all`. `+all` / `?all` / `~all` / missing `all`. Overly broad IP ranges, private ranges. Obsolete Sender ID records, deprecated SPF RR type. Lists the sending services the includes reveal. |
@@ -71,9 +73,9 @@ Input files may be CSV (the first column is used, and a `Domain` or `Domain Name
 | **DMARC** | Exactly one record, syntax (a missing `;` merges tags, and that is caught), unknown and duplicate tags. Policy (`p=none` warns). Subdomain (`sp`) and non-existent-subdomain (`np`) policies weaker than `p`. `pct` under 100. Testing mode (`t=y`). Alignment modes, `fo`/`rf`/`ri` values. Missing `rua`. External report destinations not authorized via `<domain>._report._dmarc.<destination>`. Subdomains inheriting the organizational domain's policy. |
 | **MTA-STS** | One valid `_mta-sts` record with an `id`. The policy is fetched over HTTPS and checks fail on: an invalid certificate, a redirect (forbidden), a status other than 200, or a content type other than `text/plain`. Policy syntax, `mode` (testing/none warn), `max_age` range, every MX host covered by an `mx:` pattern (a failure in enforce mode), policy-host certificate expiry. |
 | **TLS-RPT** | One valid `_smtp._tls` record with `mailto:`/`https:` destinations. Warns when MTA-STS is published without it. |
-| **BIMI** | One valid `default._bimi` record. DMARC enforcement prerequisite (`quarantine`/`reject`, `pct=100`, `sp` not `none`). The logo is fetched and checked against the SVG Tiny Portable/Secure profile (no scripts, no external references, size). The mark certificate is fetched and checked for expiry, BIMI key usage, logotype extension, domain coverage and chain order. |
+| **BIMI** | One valid `default._bimi` record. DMARC enforcement prerequisite (`quarantine`/`reject`, `pct=100`, `sp` not `none`). The logo is fetched and validated against the official SVG Tiny Portable/Secure RELAX NG schema; failures are explained in plain terms (missing `baseProfile`, no `<title>`, script, external references, root `x`/`y`, animation). The mark certificate is fetched and checked for expiry, BIMI key usage and domain coverage. Its chain is validated, signature by signature, to a recognized root (see [BIMI trust](#bimi-trust)). Its type is reported (VMC or CMC, from the mark type). The logo embedded in the certificate is extracted, validated, and compared with the `l=` logo. |
 | **SMTP** | Each MX host (up to 5) on port 25: connection, greeting code and delay, greeting name against reverse DNS, EHLO, STARTTLS offered, TLS version, certificate validity/hostname/expiry, plaintext AUTH offered before TLS, VRFY answering (mailbox enumeration). Optional open-relay probe. |
-| **Blocklists** | MX addresses and the domain's own SPF addresses on about 20 IP blocklists. The domain itself on domain blocklists. Each listing names the list and its lookup/delisting page. |
+| **Blocklists** | MX addresses and the domain's own SPF addresses on 37 IP blocklists and reputation services. The domain itself on 5 domain blocklists. Each listing names the list and its lookup/delisting page. Sender Score reputation is reported as a score (under 70 warns). |
 | **Posture** | Cross-checks: a non-mail domain without `v=spf1 -all` or DMARC `p=reject`; softfail SPF with a non-enforcing DMARC; DMARC enforcing with no DKIM keys (forwarded mail will fail); a sending domain without DMARC; MTA-STS in enforce mode while an MX host's TLS would fail it. |
 
 ### DKIM selector discovery
@@ -163,16 +165,35 @@ IP blocklists are queried for the MX addresses and for the addresses the domain'
   * `MAILCHECKER_ABUSIX_KEY` adds Abusix Mail Intelligence.
 * **Severity.** A listing on a major list is a `FAIL`. Network-wide lists, policy lists (address ranges not meant to send mail directly) and lower-confidence lists give a `WARN` or `INFO`.
 
-Lists used: Spamhaus ZEN and DBL, Barracuda, SpamCop, Mailspike, PSBL, DroneBL, UCEPROTECT (levels 1-3), NiX Spam, GBUdb Truncate, blocklist.de, s5h.net, InterServer, SPFBL, Backscatterer, Hostkarma, SURBL, URIBL, and Spam Eating Monkey (URI and FRESH). Abusix is used when a key is set.
+Lists used:
+
+* **IP lists:** Spamhaus ZEN, Barracuda, SpamCop, Mailspike (BL and Z), PSBL, DroneBL, UCEPROTECT (levels 1-3), NiX Spam, GBUdb Truncate, blocklist.de, s5h.net, InterServer, SPFBL, Backscatterer, Hostkarma, 0SPAM (BL and RBL), Spam Eating Monkey (BLACK, BACKSCATTER, IPv6), Suomispam, ZapBL, JIPPG, KEMPTBL, Schulte, NoSolicitado, Fabel Sources, Anonmails, Services.net (a country list, INFO only), the Tor exit-node list (INFO only), and Spamrats (Dyna, NoPtr, Spam).
+* **Reputation:** Sender Score.
+* **Domain lists:** Spamhaus DBL, SURBL, URIBL, and Spam Eating Monkey (URI and FRESH).
+* **With a key:** Abusix (IP and domain lists), and the Spamhaus Data Query Service in place of the free Spamhaus zones.
+
+Every list was confirmed to answer its test entry correctly when it was added. Spamrats and Sender Score refuse queries from public resolvers, so they only work through your own resolver; through a public one, the health check sets them aside.
+
+Some lists that popular diagnostic sites still show are not included. Some no longer answer, or answer nothing for their test entries. Others are commercial lists that need a paid data feed, or only repeat what the address checks already cover (bogon lists).
+
+## BIMI trust
+
+A mark certificate is trusted when its chain validates, signature by signature, to the root certificate of a Mark Verifying Authority, the certificate authorities the BIMI Group recognizes for VMCs and CMCs. The roots are bundled in `src/mailchecker/data/bimi_roots.pem`, taken from the links on the BIMI Group's issuer page (each with its source URL and SHA-256 fingerprint). To trust additional roots, give a PEM file with `--bimi-roots FILE` or `MAILCHECKER_BIMI_ROOTS`.
+
+Each certificate in the chain must be within its validity period, and each issuer must be a CA certificate. A chain that ends elsewhere fails: an unrecognized issuer, a missing intermediate, or a self-signed certificate. Revocation (CRL) is not checked.
+
+Mailbox providers decide independently which authorities they accept, so a valid chain doesn't guarantee that every provider displays the logo.
 
 ## Configuration
 
-Settings come from the command line, environment variables, or a `.env` file in the working directory. Command-line options win. See [`.env.example`](../.env.example) for every variable, including resolvers, the DoH endpoint, blocklist keys, the EHLO name, the port-25 test host, the relay-probe addresses, worker count, always-tried DKIM selectors, and switches for Certificate Transparency and RDAP.
+Settings come from the command line, environment variables, or a `.env` file in the working directory. Command-line options win. See [`.env.example`](../.env.example) for every variable, including resolvers, the DoH endpoint, blocklist keys, extra BIMI roots, the WHOIS switch, the EHLO name, the port-25 test host, the relay-probe addresses, worker count, always-tried DKIM selectors, and switches for Certificate Transparency and RDAP.
 
 ## Data sources
 
 * **DNS**: your system resolver, the resolvers you name, or a DNS-over-HTTPS JSON endpoint (default `https://dns.google/resolve` when `--dns doh` is used).
 * **RDAP** via the `rdap.org` bootstrap service: domain registration data and the network owner of MX addresses.
+* **WHOIS** (port 43), when a registry has no RDAP: the registry's server is found through IANA's WHOIS service, and the registrar's server is asked when the registry gives no expiry date. Queries to one server are spaced a second apart. `--no-whois` turns this off. Many networks block port 43; the report then says no registration data could be found.
+* **BIMI Group** resources, bundled: the SVG Tiny Portable/Secure schema (converted from its published compact form to `src/mailchecker/data/svg_tiny_ps.rng`) and the Mark Verifying Authority root certificates. Provenance is recorded in `src/mailchecker/data/SOURCES.txt`.
 * **crt.sh**: Certificate Transparency search for DKIM selector names (only with `--dkim-ct`).
 * **DNS blocklists**: the lists named above, queried over DNS.
 * **The public suffix list** (snapshot bundled with `tldextract`; no download at run time), for organizational domains.
@@ -181,7 +202,7 @@ Settings come from the command line, environment variables, or a `.env` file in 
 
 * DKIM keys under selectors that can't be predicted cannot be found from DNS alone. Some services use per-customer random or date-stamped selectors. When names exist under `_domainkey` but none matched, the report says so (low confidence) rather than claiming there is no DKIM.
 * Checks that need a received message are out of scope: signature verification, alignment of a real message, and header analysis.
-* BIMI mark certificates are checked structurally. Their chain is not validated against the BIMI trust store.
+* BIMI mark certificate revocation (CRL) is not checked.
 * The open-relay probe stops at `RCPT TO`. A server that accepts recipients there but refuses at `DATA` would be reported as a relay.
 * Blocklist coverage depends on the resolver used (see above).
 
@@ -192,6 +213,6 @@ source start-venv.sh
 pytest
 ```
 
-The tests need no network. DNS comes from an in-memory zone, and a small local DNS server exercises the real resolver backend. SMTP is tested against a local fake server that offers STARTTLS with a throwaway certificate, so the relay scenarios run without touching the internet. HTTPS fetches are mocked.
+The tests need no network. DNS comes from an in-memory zone, and a small local DNS server exercises the real resolver backend. SMTP is tested against a local fake server that offers STARTTLS with a throwaway certificate, so the relay scenarios run without touching the internet. WHOIS is tested against a local fake server too. BIMI chains are tested with generated certificate chains, plus one real published mark certificate validated at a fixed date. HTTPS fetches are mocked.
 
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new features bump the middle number (0.2.0, …) and reset the last.

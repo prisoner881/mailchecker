@@ -67,6 +67,10 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--ipv6", action="store_true", help="also probe MX hosts over IPv6")
     chk.add_argument("--no-blocklists", action="store_true", help="skip blocklist lookups")
     chk.add_argument("--no-rdap", action="store_true", help="skip RDAP (domain expiry, MX network owner)")
+    chk.add_argument("--no-whois", action="store_true",
+                     help="skip the port-43 WHOIS fallback used when a registry has no RDAP")
+    chk.add_argument("--bimi-roots", metavar="FILE",
+                     help="extra PEM file of trusted BIMI mark certificate roots")
 
     dk = p.add_argument_group("DKIM")
     dk.add_argument("-s", "--selector", action="append", default=[], metavar="SEL",
@@ -111,6 +115,10 @@ def apply_args(settings: Settings, args: argparse.Namespace) -> Settings:
         s.blocklists = False
     if args.no_rdap:
         s.rdap = False
+    if args.no_whois:
+        s.whois = False
+    if args.bimi_roots:
+        s.bimi_roots = args.bimi_roots
     if args.selector:
         s.dkim_selectors = s.dkim_selectors + _csv_list(args.selector)
     if args.dkim_ct:

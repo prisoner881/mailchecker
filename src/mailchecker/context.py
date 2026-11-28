@@ -23,6 +23,7 @@ class RunState:
     # Caches of lookups that repeat across domains.
     rdap_ip: dict[str, Any] = field(default_factory=dict)
     ct: dict[str, Any] = field(default_factory=dict)
+    whois: Any = None  # whois.Whois client, created on first use
     # Port-25 egress: None = not tested yet, then (ok: bool, detail: str).
     smtp_egress: tuple[bool, str] | None = None
     smtp_egress_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
