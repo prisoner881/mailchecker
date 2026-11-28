@@ -1,0 +1,452 @@
+"""DKIM key discovery and key analysis.
+
+DNS gives no way to list a domain's DKIM selectors, so this module works out
+which ones to try and then tries all of them, not just until the first hit:
+
+1. ``_domainkey.<domain>`` existence (RFC 8020). NXDOMAIN means nothing exists
+   beneath it, so the domain publishes no DKIM keys at all; the large
+   brute-force list is skipped and the result is reported with high
+   confidence. A small targeted set is still tried, to catch nameservers
+   that wrongly answer NXDOMAIN for names that have children.
+2. Wildcard detection: a random selector is queried. A wildcard TXT or CNAME
+   would make every guess look valid, so hits that match the wildcard are
+   discarded.
+3. Candidate selectors, each tagged with where it came from:
+   user-supplied; services found in MX hosts, SPF includes (the whole tree)
+   and apex verification TXT records; the wildcard target; Certificate
+   Transparency logs (optional); generated year-style selectors; and the
+   built-in common list.
+4. Every candidate is looked up (CNAMEs followed, dangling CNAMEs reported).
+5. Each key found is parsed for real: exact RSA modulus size, Ed25519,
+   revocation, testing flag, hash and service restrictions.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import datetime as dt
+import re
+import secrets
+from importlib import resources
+
+from .. import providers
+from ..context import Ctx
+from ..domains import org_domain
+from ..models import CheckResult, Status
+
+DOMAINKEY = "_domainkey"
+KNOWN_TAGS = {"v", "h", "k", "n", "p", "s", "t", "g"}
+PER_DOMAIN_CONCURRENCY = 16
+
+
+def common_selectors() -> list[str]:
+    text = resources.files("mailchecker.data").joinpath("dkim_selectors.txt").read_text(encoding="utf-8")
+    out = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip().lower()
+        if line and line not in out:
+            out.append(line)
+    return out
+
+
+def generated_selectors(today: dt.date | None = None) -> list[str]:
+    """Year- and year-month-style selectors used by key-rotation schemes."""
+    today = today or dt.date.today()
+    out = []
+    for y in range(today.year, today.year - 7, -1):
+        out += [str(y), f"s{y}", f"dkim{y}", f"k{y}"]
+    for back in range(0, 13):
+        m = (today.month - 1 - back) % 12 + 1
+        y = today.year + ((today.month - 1 - back) // 12)
+        out += [f"{y}{m:02d}", f"s{y}{m:02d}"]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Key record parsing
+# ---------------------------------------------------------------------------
+
+def parse_tags(record: str) -> tuple[dict[str, str], list[str], list[str]]:
+    tags: dict[str, str] = {}
+    dups, bad = [], []
+    for part in record.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            bad.append(part)
+            continue
+        k, v = part.split("=", 1)
+        k = k.strip().lower()
+        if k in tags:
+            dups.append(k)
+        else:
+            tags[k] = v.strip()
+    return tags, dups, bad
+
+
+def analyze_key(record: str) -> dict:
+    """Analyse one DKIM key record. Returns a dict with key facts and a list of
+    (status, id, message) issues."""
+    from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
+    from cryptography.hazmat.primitives.serialization import load_der_public_key
+
+    issues: list[tuple[str, str, str]] = []
+    tags, dups, bad = parse_tags(record)
+    info: dict = {"key_type": None, "bits": None, "revoked": False, "testing": False,
+                  "hashes": None, "services": None, "issues": issues}
+    for d in dups:
+        issues.append(("FAIL", "duplicate_tag", f"duplicate tag '{d}' makes the record invalid"))
+    for b in bad:
+        issues.append(("FAIL", "syntax", f"malformed segment '{b[:40]}'"))
+    if record.lstrip().lower().startswith("v=") and tags.get("v", "").upper() != "DKIM1":
+        issues.append(("FAIL", "version", f"v={tags.get('v')} must be DKIM1"))
+    elif "v" in tags and not record.lstrip().lower().startswith("v="):
+        issues.append(("FAIL", "version_position", "v= must be the first tag when present"))
+    for k in tags:
+        if k not in KNOWN_TAGS:
+            issues.append(("INFO", "unknown_tag", f"unknown tag '{k}' (ignored)"))
+
+    ktype = tags.get("k", "rsa").lower()
+    info["key_type"] = ktype
+    if ktype not in ("rsa", "ed25519"):
+        issues.append(("FAIL", "key_type", f"unsupported key type k={ktype}"))
+
+    if "t" in tags:
+        flags = [f.strip().lower() for f in tags["t"].split(":")]
+        if "y" in flags:
+            info["testing"] = True
+            issues.append(("WARN", "testing", "t=y: testing mode; receivers may treat signatures as unsigned"))
+    if "h" in tags:
+        hashes = [h.strip().lower() for h in tags["h"].split(":") if h.strip()]
+        info["hashes"] = hashes
+        if hashes == ["sha1"]:
+            issues.append(("FAIL", "sha1", "h=sha1 only: SHA-1 signatures must not be used (RFC 8301)"))
+        elif "sha256" not in hashes:
+            issues.append(("FAIL", "hash", f"h={tags['h']} does not allow sha256"))
+    if "s" in tags:
+        services = [s.strip().lower() for s in tags["s"].split(":") if s.strip()]
+        info["services"] = services
+        if not ({"*", "email"} & set(services)):
+            issues.append(("FAIL", "service", f"s={tags['s']}: key is not usable for email"))
+    if "g" in tags and tags["g"] not in ("", "*"):
+        issues.append(("INFO", "granularity", f"g={tags['g']}: obsolete granularity restriction"))
+
+    if "p" not in tags:
+        issues.append(("FAIL", "no_key", "no p= public key tag"))
+        return info
+    p = re.sub(r"\s+", "", tags["p"])
+    if p == "":
+        info["revoked"] = True
+        issues.append(("INFO", "revoked", "empty p=: key revoked"))
+        return info
+    try:
+        der = base64.b64decode(p + "=" * (-len(p) % 4), validate=True)
+    except (ValueError, base64.binascii.Error):
+        issues.append(("FAIL", "bad_base64", "p= is not valid base64"))
+        return info
+
+    if ktype == "ed25519":
+        if len(der) == 32:
+            info["bits"] = 256
+        else:
+            issues.append(("FAIL", "bad_key", f"Ed25519 key is {len(der)} bytes; expected 32"))
+        return info
+
+    try:
+        key = load_der_public_key(der)
+    except Exception:  # noqa: BLE001
+        key = _load_pkcs1(der)
+        if key is not None:
+            issues.append(("WARN", "pkcs1", "key is bare PKCS#1 RSAPublicKey; RFC 6376 requires "
+                           "SubjectPublicKeyInfo and some verifiers reject it"))
+    if key is None:
+        issues.append(("FAIL", "bad_key", "p= does not decode to a public key"))
+        return info
+    if isinstance(key, rsa.RSAPublicKey):
+        bits = key.key_size
+        info["bits"] = bits
+        if ktype != "rsa":
+            issues.append(("FAIL", "key_mismatch", f"k={ktype} but the key is RSA"))
+        if bits < 1024:
+            issues.append(("FAIL", "weak_key", f"{bits}-bit RSA key: receivers ignore keys under 1024 bits "
+                           "(RFC 8301) and it can be factored"))
+        elif bits < 2048:
+            issues.append(("WARN", "short_key", f"{bits}-bit RSA key: 2048 bits is the current recommendation"))
+        e = key.public_numbers().e
+        if e < 65537:
+            issues.append(("WARN", "small_exponent", f"RSA public exponent {e} is unusually small"))
+    elif isinstance(key, ed25519.Ed25519PublicKey):
+        info["bits"] = 256
+        issues.append(("FAIL", "key_mismatch", "Ed25519 key published without k=ed25519"))
+    else:
+        issues.append(("FAIL", "key_type", f"unsupported public key type {type(key).__name__}"))
+    return info
+
+
+def _load_pkcs1(der: bytes):
+    try:
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+        pem = b"-----BEGIN RSA PUBLIC KEY-----\n" + base64.encodebytes(der) + b"-----END RSA PUBLIC KEY-----\n"
+        return load_pem_public_key(pem)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def looks_like_dkim(txt: str) -> bool:
+    t = txt.strip().lower()
+    return t.startswith("v=dkim1") or bool(re.search(r"(^|;)\s*p\s*=", t)) or "k=rsa" in t or "k=ed25519" in t
+
+
+# ---------------------------------------------------------------------------
+# Discovery
+# ---------------------------------------------------------------------------
+
+class Candidates:
+    def __init__(self):
+        self.order: list[str] = []
+        self.sources: dict[str, list[str]] = {}
+
+    def add(self, selectors, source: str) -> None:
+        for s in selectors:
+            s = s.strip().lower().rstrip(".")
+            if not s or not re.fullmatch(r"[a-z0-9._-]+", s):
+                continue
+            if s not in self.sources:
+                self.order.append(s)
+                self.sources[s] = []
+            if source not in self.sources[s]:
+                self.sources[s].append(source)
+
+
+async def _ct_selectors(ctx: Ctx) -> tuple[list[str], bool]:
+    if ctx.domain in ctx.run.ct:
+        return ctx.run.ct[ctx.domain]
+    sels: list[str] = []
+    ok = False
+    try:
+        r = await ctx.http.client.get("https://crt.sh/", params={"q": f"%._domainkey.{ctx.domain}", "output": "json"},
+                                      timeout=20)
+        if r.status_code == 200:
+            ok = True
+            pat = re.compile(r"^([a-z0-9._-]+)\._domainkey\." + re.escape(ctx.domain) + "$")
+            for entry in r.json():
+                for field in ("name_value", "common_name"):
+                    for cand in str(entry.get(field) or "").lower().splitlines():
+                        m = pat.match(cand.strip().lstrip("*."))
+                        if m and m.group(1) not in sels:
+                            sels.append(m.group(1))
+    except Exception:  # noqa: BLE001
+        pass
+    ctx.run.ct[ctx.domain] = (sels, ok)
+    return sels, ok
+
+
+async def _lookup_selector(ctx: Ctx, selector: str) -> dict:
+    name = f"{selector}.{DOMAINKEY}.{ctx.domain}"
+    ans = await ctx.dns.txt(name)
+    res = {"selector": selector, "name": name, "rcode": ans.rcode, "cname": ans.cname,
+           "records": [r for r in ans.records if looks_like_dkim(r)], "other": [],
+           "dangling": False}
+    res["other"] = [r for r in ans.records if not looks_like_dkim(r)]
+    if ans.nxdomain and ans.cname:
+        res["dangling"] = True
+    return res
+
+
+async def run(ctx: Ctx) -> CheckResult:
+    c = ctx.check("dkim")
+    s = ctx.settings
+    base = f"{DOMAINKEY}.{ctx.domain}"
+
+    # 1. Does anything exist under _domainkey?
+    dk = await ctx.dns.txt(base)
+    if dk.failed:
+        node_state = "unknown"
+    elif dk.nxdomain:
+        node_state = "absent"
+    else:
+        node_state = "present"
+    legacy = [r for r in dk.records if "o=" in r.lower()]
+    if legacy:
+        c.info("legacy_policy", f"Obsolete DomainKeys policy record at {base} (ignored by receivers)", legacy[0])
+
+    # 2. Wildcard probe.
+    probe = f"mc-{secrets.token_hex(6)}"
+    wc = await _lookup_selector(ctx, probe)
+    wildcard_records = set(wc["records"])
+    wildcard_cname = wc["cname"]
+    if wildcard_records or wildcard_cname:
+        c.info("wildcard", f"Wildcard at *.{base}" + (f" (CNAME to {wildcard_cname})" if wildcard_cname else "")
+               + "; any selector appears to exist, so matches equal to the wildcard are discounted")
+
+    # 3. Candidates.
+    cands = Candidates()
+    cands.add(s.dkim_selectors, "user")
+    mx = ctx.data("mx")
+    spf = ctx.data("spf")
+    service_keys: list[str] = []
+    for key in (mx.get("inbound_provider_keys") or []):
+        if key not in service_keys:
+            service_keys.append(key)
+    for key in (spf.get("sending_service_keys") or []):
+        if key not in service_keys:
+            service_keys.append(key)
+    apex = await ctx.dns.txt(ctx.domain)
+    verified: list[str] = []
+    for txt in apex.records:
+        p = providers.from_verification_txt(txt)
+        if p and p.key not in service_keys:
+            service_keys.append(p.key)
+        if p and p.label not in verified:
+            verified.append(p.label)
+    for key in service_keys:
+        p = providers.BY_KEY.get(key)
+        if p:
+            cands.add(p.selectors, f"service:{p.label}")
+    if wildcard_cname:
+        p = providers.from_dkim_cname(wildcard_cname)
+        if p:
+            cands.add(p.selectors, f"wildcard:{p.label}")
+    ct_ok = None
+    if s.dkim_ct and node_state != "absent":
+        ct_sels, ct_ok = await _ct_selectors(ctx)
+        cands.add(ct_sels, "ct_log")
+    targeted = list(cands.order)
+    if s.dkim_brute and node_state != "absent":
+        cands.add(generated_selectors(), "generated")
+        cands.add(common_selectors(), "common")
+
+    # 4. Look them all up.
+    sem = asyncio.Semaphore(PER_DOMAIN_CONCURRENCY)
+
+    async def one(sel):
+        async with sem:
+            return await _lookup_selector(ctx, sel)
+
+    results = await asyncio.gather(*(one(sel) for sel in cands.order))
+
+    keys = []
+    dangling = []
+    tenant = ""
+    for r in results:
+        if r["dangling"]:
+            if not (wildcard_cname and r["cname"] == wildcard_cname):
+                dangling.append(r)
+            continue
+        if not r["records"]:
+            if r["other"] and r["rcode"] == "NOERROR":
+                c.warn("not_a_key", f"Selector {r['selector']} has a TXT record that is not a DKIM key",
+                       r["other"][0][:200])
+            continue
+        if wildcard_records and set(r["records"]) <= wildcard_records:
+            continue
+        if wildcard_cname and r["cname"] == wildcard_cname:
+            continue
+        r["sources"] = cands.sources.get(r["selector"], [])
+        keys.append(r)
+        if r["cname"]:
+            tenant = tenant or providers.cloud_tenant_from_cname(r["cname"])
+
+    for d in dangling:
+        target_org = org_domain(d["cname"])
+        org_ans = await ctx.dns.query(target_org, "NS")
+        d["target_registered"] = not org_ans.nxdomain
+        if org_ans.nxdomain:
+            c.fail("dangling_cname_takeover", f"Selector {d['selector']} is a CNAME to {d['cname']}, whose domain "
+                   f"{target_org} is not registered",
+                   "Anyone who registers that domain can publish a key and sign mail as this domain.")
+        else:
+            c.warn("dangling_cname", f"Selector {d['selector']} is a CNAME to {d['cname']}, which does not exist",
+                   "The selector is broken (mail signed with it fails DKIM). Remove it or restore the target.")
+
+    # 5. Analyse the keys.
+    selectors_out = []
+    seen_keys: dict[str, str] = {}
+    active = 0
+    for k in keys:
+        if len(k["records"]) > 1:
+            c.fail("multiple_records", f"Selector {k['selector']} has {len(k['records'])} key records; "
+                   "verification is unpredictable")
+        rec = k["records"][0]
+        info = analyze_key(rec)
+        via = providers.from_dkim_cname(k["cname"]) if k["cname"] else None
+        entry = {
+            "selector": k["selector"],
+            "name": k["name"],
+            "cname": k["cname"] or None,
+            "hosted_by": via.label if via else None,
+            "found_via": k["sources"],
+            "key_type": info["key_type"],
+            "bits": info["bits"],
+            "revoked": info["revoked"],
+            "testing": info["testing"],
+            "record": rec,
+            "issues": [{"status": st, "id": i, "message": m} for st, i, m in info["issues"]],
+        }
+        selectors_out.append(entry)
+        if not info["revoked"] and not any(st == "FAIL" for st, _, _ in info["issues"]):
+            active += 1
+        pkey = re.sub(r"\s+", "", parse_tags(rec)[0].get("p", ""))
+        if pkey and pkey in seen_keys:
+            c.info("reused_key", f"Selectors {seen_keys[pkey]} and {k['selector']} publish the same key")
+        elif pkey:
+            seen_keys[pkey] = k["selector"]
+        for st, i, m in info["issues"]:
+            c.add(i, Status(st), f"Selector {k['selector']}: {m}")
+
+    if node_state == "absent" and keys:
+        c.warn("rfc8020", f"{base} answers NXDOMAIN although keys exist below it; the nameservers violate "
+               "RFC 8020 and some resolvers will treat every selector as missing")
+
+    sends = ctx.report.sends_mail
+    no_mail = sends is False and ctx.report.mail_profile in ("null_mx", "no_mail")
+    wildcard_revoked = any(analyze_key(r)["revoked"] for r in wildcard_records)
+    if wildcard_revoked:
+        c.info("wildcard_revoked", f"Wildcard key at *.{base} is revoked (empty p=): every selector not "
+               "published explicitly is declared invalid")
+    if keys:
+        c.confidence = "high"
+        if active:
+            c.ok("found", f"{active} active DKIM key(s) found: " + ", ".join(e["selector"] for e in selectors_out
+                                                                                 if not e["revoked"]))
+        else:
+            c.warn("no_active", "DKIM selectors found, but none has a usable key (all revoked or invalid)")
+        if node_state == "present" and not s.dkim_selectors:
+            c.info("partial", "Other selectors may exist that could not be guessed")
+    elif no_mail:
+        c.confidence = "high" if node_state == "absent" or wildcard_revoked else "medium"
+        c.ok("none_needed", "No DKIM keys found; none are needed for a domain that sends no mail")
+    elif node_state == "absent":
+        c.confidence = "high"
+        c.fail("none", f"No DKIM keys published: {base} does not exist (RFC 8020), so no selector can exist",
+               "Mail from this domain cannot carry a valid DKIM signature; DMARC must rely on SPF alone.")
+    elif node_state == "present":
+        c.confidence = "low"
+        c.warn("not_found", f"Names exist under {base}, but none of the {len(cands.order)} selectors tried "
+               "has a key" + (" (beyond the wildcard)" if wildcard_records or wildcard_cname else ""),
+               "Supply known selectors with --selector to assess the keys.")
+    else:
+        c.confidence = "low"
+        c.error("lookup_failed", f"Lookup of {base} failed ({dk.rcode}); DKIM could not be assessed")
+
+    if tenant:
+        c.info("cloud_tenant", f"DKIM delegation reveals the hosted-mailbox tenant name '{tenant}'")
+    if ct_ok is False:
+        c.info("ct_failed", "Certificate Transparency search failed or timed out")
+
+    c.data.update(
+        domainkey_node=node_state,
+        wildcard=bool(wildcard_records or wildcard_cname),
+        selectors=selectors_out,
+        selectors_tried=len(cands.order),
+        targeted_selectors=targeted,
+        services_considered=[providers.BY_KEY[k].label for k in service_keys if k in providers.BY_KEY],
+        verification_records=verified,
+        cloud_tenant=tenant or None,
+        dangling=[{"selector": d["selector"], "cname": d["cname"], "target_registered": d.get("target_registered")}
+                  for d in dangling],
+    )
+    return c

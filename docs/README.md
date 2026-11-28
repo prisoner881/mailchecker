@@ -1,0 +1,197 @@
+# mailchecker
+
+Give it a domain, or a list of domains. It evaluates their email configuration and security: DNS and nameservers, MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, the mail servers themselves (STARTTLS, certificates, open relay), and DNS blocklists. Every misconfiguration and weakness is reported with a severity.
+
+```
+mailchecker example.com
+```
+
+It covers most of the DNS-based email tests run by popular online email diagnostic sites, and improves on several:
+
+* **DKIM without knowing the selector.** It works out which selectors to try from the services the domain uses, and can conclude with certainty that a domain publishes no DKIM keys at all (see [DKIM selector discovery](#dkim-selector-discovery)).
+* **SPF evaluated as receivers evaluate it.** The 10-lookup and 2-void-lookup limits are counted across the whole nested include/redirect tree. Include loops and include targets without an SPF record are detected.
+* **Domains that send no mail are still checked.** A domain without MX records can still be used to spoof mail. The tool checks that it publishes `v=spf1 -all` and DMARC `p=reject`.
+* **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
+
+Current version: **0.1.0** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.1.0`. `mailchecker --version` prints that line too.
+
+## Install
+
+Python 3.12 or later. It is built for the Python 3 that ships with Ubuntu 26.04 LTS.
+
+The simplest route is `start-venv.sh`. It activates the project's virtual environment (`.venv`). The first time, it creates the environment and installs mailchecker with its test extras. Source the script rather than running it, so the environment stays active in your shell. If you run it as `./start-venv.sh`, it just tells you to source it.
+
+```bash
+source start-venv.sh        # from anywhere: source ~/mailchecker/start-venv.sh
+deactivate                  # to leave the venv
+```
+
+On a fresh Ubuntu install, the venv module may need installing first (`sudo apt install python3-venv`). To install by hand instead:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .            # or: pip install -e '.[dev]' for the tests
+cp .env.example .env        # optional: keys and settings
+```
+
+Dependencies: `dnspython`, `httpx`, `cryptography`, `rich`, `tldextract`, `python-dotenv`.
+
+## Usage
+
+```
+mailchecker example.com                        # console report
+mailchecker example.com example.org            # several domains, then a summary table
+mailchecker -i domains.csv                     # domains from a file (CSV first column, or one per line)
+mailchecker -i domains.csv -o results.csv      # CSV, one row per domain
+mailchecker -i domains.csv -o results.json     # JSON, everything
+mailchecker example.com --format json          # JSON on stdout
+mailchecker example.com -v                     # also show passing results and details
+mailchecker -i domains.csv -q                  # summary table only
+mailchecker example.com -s s2048 -s mail2      # DKIM selectors you know are in use
+mailchecker example.com --relay-test           # include the open-relay probe
+mailchecker example.com --passive              # don't contact the domain's own servers
+mailchecker example.com --dns doh              # for networks that block outbound DNS
+mailchecker -i domains.csv --fail-on fail      # exit code 3 if any domain has a FAIL
+```
+
+Input files may be CSV (the first column is used, and a `Domain` or `Domain Name` header is skipped) or plain text with one domain per line. `#` starts a comment. Use `-` to read from stdin. URLs and email addresses are reduced to their domain, and internationalized names are converted to ASCII (punycode). Invalid entries are reported and skipped.
+
+`mailchecker --help` lists every option.
+
+## What it checks
+
+| Check | What is tested |
+|---|---|
+| **Domain** | Exists in DNS. RDAP registration data: expiry (warns under 30 days), suspension holds (`clientHold`, `serverHold`), redemption/pending delete, transfer lock. |
+| **Nameservers** | At least two, all resolving to public addresses, not all in one /24. Each is queried directly: responding, authoritative (no lame delegation), SOA serials in sync. The parent's delegation is compared with the zone's NS set, and glue records are checked. Open recursion and open zone transfer (AXFR) are tested. SOA refresh/retry/expire/negative-TTL values are checked against common recommendations. |
+| **DNSSEC** | DS at the parent and DNSKEY in the zone. Flags a broken chain (DS without DNSKEY) or an unanchored zone (DNSKEY without DS). Reports validation status when the resolver validates. Reports DANE TLSA records for the MX hosts. |
+| **MX** | Records well-formed. Null MX (RFC 7505), including null MX wrongly mixed with other records. No MX but an address record (mail falls back to it: "implicit MX"). MX hosts that don't exist, are aliases (CNAME), are IP literals, or resolve to private addresses. Forward-confirmed reverse DNS for every MX address. Identifies the inbound mail service. |
+| **SPF** | Exactly one record, syntax, unknown mechanisms. 10-lookup limit and 2-void-lookup limit across the whole include/redirect tree. Include loops. Include/redirect targets with no or multiple SPF records. Duplicate includes. More than 10 MX names behind an `mx` term. Deprecated `ptr`. Terms after `all` (never evaluated). `redirect` ignored because of `all`. `+all` / `?all` / `~all` / missing `all`. Overly broad IP ranges, private ranges. Obsolete Sender ID records, deprecated SPF RR type. Lists the sending services the includes reveal. |
+| **DKIM** | See [DKIM selector discovery](#dkim-selector-discovery). For every key found: exact RSA key size (under 1024 bits fails, under 2048 warns), Ed25519, revoked keys, testing flag (`t=y`), SHA-1-only hashes, service restrictions, duplicate tags, malformed keys, multiple records per selector, the same key on several selectors. Dangling selector CNAMEs, flagged as a takeover risk when the target's domain is unregistered. |
+| **DMARC** | Exactly one record, syntax (a missing `;` merges tags, and that is caught), unknown and duplicate tags. Policy (`p=none` warns). Subdomain (`sp`) and non-existent-subdomain (`np`) policies weaker than `p`. `pct` under 100. Testing mode (`t=y`). Alignment modes, `fo`/`rf`/`ri` values. Missing `rua`. External report destinations not authorized via `<domain>._report._dmarc.<destination>`. Subdomains inheriting the organizational domain's policy. |
+| **MTA-STS** | One valid `_mta-sts` record with an `id`. The policy is fetched over HTTPS and checks fail on: an invalid certificate, a redirect (forbidden), a status other than 200, or a content type other than `text/plain`. Policy syntax, `mode` (testing/none warn), `max_age` range, every MX host covered by an `mx:` pattern (a failure in enforce mode), policy-host certificate expiry. |
+| **TLS-RPT** | One valid `_smtp._tls` record with `mailto:`/`https:` destinations. Warns when MTA-STS is published without it. |
+| **BIMI** | One valid `default._bimi` record. DMARC enforcement prerequisite (`quarantine`/`reject`, `pct=100`, `sp` not `none`). The logo is fetched and checked against the SVG Tiny Portable/Secure profile (no scripts, no external references, size). The mark certificate is fetched and checked for expiry, BIMI key usage, logotype extension, domain coverage and chain order. |
+| **SMTP** | Each MX host (up to 5) on port 25: connection, greeting code and delay, greeting name against reverse DNS, EHLO, STARTTLS offered, TLS version, certificate validity/hostname/expiry, plaintext AUTH offered before TLS, VRFY answering (mailbox enumeration). Optional open-relay probe. |
+| **Blocklists** | MX addresses and the domain's own SPF addresses on about 20 IP blocklists. The domain itself on domain blocklists. Each listing names the list and its lookup/delisting page. |
+| **Posture** | Cross-checks: a non-mail domain without `v=spf1 -all` or DMARC `p=reject`; softfail SPF with a non-enforcing DMARC; DMARC enforcing with no DKIM keys (forwarded mail will fail); a sending domain without DMARC; MTA-STS in enforce mode while an MX host's TLS would fail it. |
+
+### DKIM selector discovery
+
+DNS offers no way to list a domain's DKIM selectors. A key can only be found by asking for the right name (`<selector>._domainkey.<domain>`). mailchecker works out which names to ask for, then asks for all of them. It does not stop at the first hit: most domains sign with several selectors (one per sending service), and a weak key on any of them matters.
+
+1. **Does anything exist under `_domainkey`?** Under RFC 8020, an NXDOMAIN answer for `_domainkey.<domain>` means nothing exists beneath it. The domain publishes no DKIM keys, and the result is reported with high confidence instead of "selector not found". The large guessing list is skipped. A few targeted selectors are still tried, which catches nameservers that wrongly answer NXDOMAIN; those are flagged.
+2. **Wildcard detection.** A random selector is queried. A wildcard TXT or CNAME would make every guess look valid, so matches identical to the wildcard are discounted. A revoked wildcard key (an empty `p=`) is recognized as an explicit "no other selectors are valid" statement.
+3. **Candidates, each recorded with where it came from:**
+   * selectors you supply (`-s`, or `MAILCHECKER_DKIM_SELECTORS`);
+   * selectors used by the services the domain is seen to use. About 30 hosted mailbox, security-gateway and bulk-sending services are recognized. They are identified from MX host names, the network owner of MX addresses (RDAP), every SPF include in the full tree, apex verification TXT records, and the target of a wildcard CNAME;
+   * selector names found in Certificate Transparency logs (optional, `--dkim-ct`; rarely productive, because certificates can't name `_domainkey` hosts);
+   * generated date-style selectors (`2026`, `202611`, `s2026`, …);
+   * about 150 common selectors (`--no-dkim-guess` turns these off).
+4. **Every candidate is looked up**, with CNAMEs followed. A CNAME to a name that doesn't exist is reported. If the target's domain isn't registered at all, that is flagged as a takeover risk: anyone who registers that domain could sign mail as yours.
+5. **Every key is parsed for real** (exact modulus size, not an estimate from the record length).
+
+The result says how each selector was found (`found_via` in JSON). It also reports the hosted-mailbox tenant name when a cloud office suite's DKIM delegation reveals it.
+
+**Confidence:** *high* when keys are found or `_domainkey` is absent. *Low* when names exist under `_domainkey` but none of the candidates matched; supply the selectors with `-s` in that case.
+
+## Output
+
+### Statuses
+
+Each check is made of findings, and each finding has a status. A check takes the status of its worst finding, and the domain takes the status of its worst check.
+
+| Status | Meaning |
+|---|---|
+| `PASS` | Configured well. |
+| `INFO` | Worth knowing; not a problem. |
+| `WARN` | A weakness or a deviation from best practice. |
+| `FAIL` | A misconfiguration or security problem. |
+| `ERROR` | The check could not be completed (lookup failure, host unreachable, port blocked). Says nothing about the domain. |
+| `SKIP` | Not applicable (for example SMTP for a domain that receives no mail), or switched off. |
+
+Each finding also has a stable identifier (`spf.lookup_limit`, `dkim.weak_key`, …), useful for filtering CSV/JSON output.
+
+### Mail profile
+
+| Profile | Meaning |
+|---|---|
+| `active` | Has MX records. |
+| `null_mx` | Publishes a null MX: declares it accepts no mail. |
+| `implicit_mx` | No MX, but an address record, so mail is delivered there. |
+| `no_mail` | No MX and no address record. |
+| `nonexistent` | NXDOMAIN; nothing else is checked. |
+
+For `null_mx` and `no_mail` domains, transport checks (MTA-STS, TLS-RPT, SMTP) are skipped. What matters for them is spoofing protection, which the Posture check evaluates.
+
+`sends_mail` is true when the domain's SPF authorizes any sender.
+
+### Confidence
+
+Each check has a confidence (`high`, `medium`, `low`) saying how sure the result is. For example, SPF with macros is `medium`, and DKIM with unmatched selectors is `low`. The domain's confidence is the lowest among MX, SPF, DKIM and DMARC.
+
+### Formats
+
+* **Console** (default): one panel per domain. Each check shows its status, a one-line summary of its key data (records, selectors, lookup count, …) and its findings. `-v` adds passing findings and details. With several domains, a summary table follows.
+* **CSV**: one row per domain. Columns: identity and counts; `<check>_status` and `<check>_findings` for every check (findings other than PASS, as `[STATUS] message`, separated by ` | `); then the key data (records, MX hosts and IPs, SPF lookups, sending services, DKIM selectors with key type and size, DMARC policies, MTA-STS mode, SMTP summary, blocklist listings, notes).
+* **JSON**: everything. Every finding with its identifier and detail, every check's full data (the SPF include tree, every DKIM selector with its record and issues, per-MX SMTP results with transcripts, …), and the settings used.
+
+### Exit codes
+
+`0` when the run completed, `2` for bad input (no valid domains, unreadable file), and `3` when `--fail-on warn|fail` is given and a domain reached that level.
+
+## Network requirements and active tests
+
+| Traffic | Used for | When blocked |
+|---|---|---|
+| DNS (port 53, UDP/TCP) | Everything. Direct queries to the domain's nameservers for the nameserver tests. | Use `--dns doh`. Lookups then go over HTTPS, and the direct nameserver tests are skipped. |
+| HTTPS (443) | MTA-STS policy, BIMI logo and certificate, RDAP, optional Certificate Transparency search, DNS-over-HTTPS. | The affected checks report `ERROR`. |
+| SMTP (port 25, outbound) | SMTP and open-relay tests. | Many networks block outbound port 25. Once per run, the tool tests whether it can reach port 25 at all (on a large mailbox provider's MX host; `--smtp-canary` changes it). If it can't, the SMTP check reports `ERROR` with that reason instead of marking every server as down. Run the tool from a host that can reach port 25 for these tests. |
+
+**What touches the domain's own servers:** direct nameserver queries (including one AXFR attempt and one recursion test per nameserver), SMTP connections to the MX hosts, and HTTPS fetches of the MTA-STS policy and BIMI assets. `--passive` turns all of these off. Lookups through your resolver, RDAP and blocklist queries still happen. `--no-smtp` turns off only the SMTP connections.
+
+**Open-relay probe (`--relay-test`, off by default).** On each MX host, the probe sends `MAIL FROM` with an outside sender (`--relay-from`) and then `RCPT TO` with an outside recipient (`--relay-to`). It also tries four classic address tricks: percent hack, source route, quoted local part and bang path. After each attempt it resets the transaction, and it ends with `QUIT`. **It never sends `DATA`, so no message is ever delivered.** Acceptance of the plain outside recipient is reported as an open relay (`FAIL`). Acceptance of a trick address is a `WARN` to confirm by hand, because some servers accept every recipient at that stage and bounce later. The default probe addresses use reserved example domains. Some servers reject those senders, which makes the test inconclusive (reported as such). For reliable results, use `--relay-from` with an address at a real domain you control. Only probe servers you are authorized to test.
+
+## Blocklists
+
+IP blocklists are queried for the MX addresses and for the addresses the domain's own SPF record names (single addresses and ranges up to /29, plus its `a`/`mx` terms). Domain blocklists are queried for the domain and, for a subdomain, its organizational domain.
+
+* **Health check.** Before its first use in a run, each list is asked about its documented test entry (which it must list) and about `127.0.0.1` (which it must not list). Lists that fail are not used, and the report says why. A list fails if it is dead, refusing queries, or answering "listed" for everything.
+* **Refusal codes.** Several lists answer special codes when they refuse a query: for example Spamhaus's `127.255.255.25x`, or `127.0.0.1` from SURBL and URIBL. Those codes are reported as "query refused", never as a listing. A list that starts refusing mid-run is dropped for the rest of the run.
+* **Public resolvers.** Several lists refuse queries that arrive through large public resolvers or DNS-over-HTTPS. For complete results, run your own recursive resolver and pass it with `--dnsbl-resolver`, or set an API key:
+  * `MAILCHECKER_SPAMHAUS_DQS_KEY` replaces the free Spamhaus zones with the Data Query Service zones.
+  * `MAILCHECKER_ABUSIX_KEY` adds Abusix Mail Intelligence.
+* **Severity.** A listing on a major list is a `FAIL`. Network-wide lists, policy lists (address ranges not meant to send mail directly) and lower-confidence lists give a `WARN` or `INFO`.
+
+Lists used: Spamhaus ZEN and DBL, Barracuda, SpamCop, Mailspike, PSBL, DroneBL, UCEPROTECT (levels 1-3), NiX Spam, GBUdb Truncate, blocklist.de, s5h.net, InterServer, SPFBL, Backscatterer, Hostkarma, SURBL, URIBL, and Spam Eating Monkey (URI and FRESH). Abusix is used when a key is set.
+
+## Configuration
+
+Settings come from the command line, environment variables, or a `.env` file in the working directory. Command-line options win. See [`.env.example`](../.env.example) for every variable, including resolvers, the DoH endpoint, blocklist keys, the EHLO name, the port-25 test host, the relay-probe addresses, worker count, always-tried DKIM selectors, and switches for Certificate Transparency and RDAP.
+
+## Data sources
+
+* **DNS**: your system resolver, the resolvers you name, or a DNS-over-HTTPS JSON endpoint (default `https://dns.google/resolve` when `--dns doh` is used).
+* **RDAP** via the `rdap.org` bootstrap service: domain registration data and the network owner of MX addresses.
+* **crt.sh**: Certificate Transparency search for DKIM selector names (only with `--dkim-ct`).
+* **DNS blocklists**: the lists named above, queried over DNS.
+* **The public suffix list** (snapshot bundled with `tldextract`; no download at run time), for organizational domains.
+
+## Limitations
+
+* DKIM keys under selectors that can't be predicted cannot be found from DNS alone. Some services use per-customer random or date-stamped selectors. When names exist under `_domainkey` but none matched, the report says so (low confidence) rather than claiming there is no DKIM.
+* Checks that need a received message are out of scope: signature verification, alignment of a real message, and header analysis.
+* BIMI mark certificates are checked structurally. Their chain is not validated against the BIMI trust store.
+* The open-relay probe stops at `RCPT TO`. A server that accepts recipients there but refuses at `DATA` would be reported as a relay.
+* Blocklist coverage depends on the resolver used (see above).
+
+## Development
+
+```bash
+source start-venv.sh
+pytest
+```
+
+The tests need no network. DNS comes from an in-memory zone, and a small local DNS server exercises the real resolver backend. SMTP is tested against a local fake server that offers STARTTLS with a throwaway certificate, so the relay scenarios run without touching the internet. HTTPS fetches are mocked.
+
+Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new features bump the middle number (0.2.0, …) and reset the last.
