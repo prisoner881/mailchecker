@@ -50,6 +50,22 @@ def common_selectors() -> list[str]:
     return out
 
 
+def org_selectors(domain: str, today: dt.date | None = None) -> list[str]:
+    """Selectors named after the organization (its domain label), e.g. 'pima'."""
+    from ..domains import org_domain as _org
+
+    today = today or dt.date.today()
+    labels = []
+    for lbl in (_org(domain).split(".")[0], domain.split(".")[0]):
+        if lbl and lbl not in labels:
+            labels.append(lbl)
+    out = []
+    for lbl in labels:
+        out += [lbl, f"{lbl}1", f"{lbl}2", f"{lbl}dkim", f"dkim{lbl}", f"{lbl}{today.year}", f"{lbl}{today.year - 1}",
+                f"{lbl}-dkim", f"{lbl}mail"]
+    return out
+
+
 def generated_selectors(today: dt.date | None = None) -> list[str]:
     """Year- and year-month-style selectors used by key-rotation schemes."""
     today = today or dt.date.today()
@@ -281,6 +297,14 @@ async def run(ctx: Ctx) -> CheckResult:
     if wildcard_records or wildcard_cname:
         c.info("wildcard", f"Wildcard at *.{base}" + (f" (CNAME to {wildcard_cname})" if wildcard_cname else "")
                + "; any selector appears to exist, so matches equal to the wildcard are discounted")
+    elif wc["rcode"] == "NOERROR":
+        # A random name that should not exist "exists" (with no records): the
+        # nameservers answer NOERROR for missing names, or a wildcard of another
+        # type covers them. Either way _domainkey's existence proves nothing.
+        node_state = "unreliable"
+        c.info("noerror_everything", f"The nameservers answer as if every name under {base} exists (NOERROR for "
+               "a random selector)", "Non-standard behaviour or a wildcard of another record type; whether any "
+               "DKIM keys exist cannot be inferred from the _domainkey name.")
 
     # 3. Candidates.
     cands = Candidates()
@@ -306,6 +330,12 @@ async def run(ctx: Ctx) -> CheckResult:
         p = providers.BY_KEY.get(key)
         if p:
             cands.add(p.selectors, f"service:{p.label}")
+    for target in spf.get("includes") or []:
+        for p, sel in providers.selectors_from_spf_target(target):
+            cands.add([sel], f"spf_account:{p.label}")
+            if p.key not in service_keys:
+                service_keys.append(p.key)
+    cands.add(org_selectors(ctx.domain), "org_name")
     if wildcard_cname:
         p = providers.from_dkim_cname(wildcard_cname)
         if p:
@@ -384,11 +414,22 @@ async def run(ctx: Ctx) -> CheckResult:
         rec = k["records"][0]
         info = analyze_key(rec)
         via = providers.from_dkim_cname(k["cname"]) if k["cname"] else None
+        likely = None
+        if via is None:
+            # No CNAME to go by: name the service when exactly one detected
+            # service uses this selector.
+            users = [providers.BY_KEY[sk].label for sk in service_keys
+                     if sk in providers.BY_KEY and k["selector"] in providers.BY_KEY[sk].selectors]
+            for src in k["sources"]:
+                if src.startswith("spf_account:"):
+                    users = [src.split(":", 1)[1]]
+            likely = users[0] if len(users) == 1 else None
         entry = {
             "selector": k["selector"],
             "name": k["name"],
             "cname": k["cname"] or None,
             "hosted_by": via.label if via else None,
+            "likely_service": likely,
             "found_via": k["sources"],
             "key_type": info["key_type"],
             "bits": info["bits"],
@@ -425,7 +466,7 @@ async def run(ctx: Ctx) -> CheckResult:
                                                                                  if not e["revoked"]))
         else:
             c.warn("no_active", "DKIM selectors found, but none has a usable key (all revoked or invalid)")
-        if node_state == "present" and not s.dkim_selectors:
+        if node_state in ("present", "unreliable") and not s.dkim_selectors:
             c.info("partial", "Other selectors may exist that could not be guessed")
     elif no_mail:
         c.confidence = "high" if node_state == "absent" or wildcard_revoked else "medium"
@@ -439,12 +480,24 @@ async def run(ctx: Ctx) -> CheckResult:
         c.warn("not_found", f"Names exist under {base}, but none of the {len(cands.order)} selectors tried "
                "has a key" + (" (beyond the wildcard)" if wildcard_records or wildcard_cname else ""),
                "Supply known selectors with --selector to assess the keys.")
+    elif node_state == "unreliable":
+        c.confidence = "low"
+        c.warn("not_found", f"None of the {len(cands.order)} selectors tried has a key, and the nameservers' "
+               "answers cannot show whether any keys exist",
+               "Supply known selectors with --selector to assess the keys.")
     else:
         c.confidence = "low"
         c.error("lookup_failed", f"Lookup of {base} failed ({dk.rcode}); DKIM could not be assessed")
 
     if tenant:
         c.info("cloud_tenant", f"DKIM delegation reveals the hosted-mailbox tenant name '{tenant}'")
+    hosts_found = {e["hosted_by"] for e in selectors_out} | {e["likely_service"] for e in selectors_out}
+    for sk in service_keys:
+        p = providers.BY_KEY.get(sk)
+        if p and p.random_selectors and p.label not in hosts_found:
+            c.info("random_selectors", f"{p.label} is in use, but it signs with random per-domain selectors, so "
+                   "its DKIM keys cannot be found from DNS", "Supply them with --selector (the s= value in the "
+                   "DKIM-Signature header of a message sent through it) to assess them.")
     if ct_ok is False:
         c.info("ct_failed", "Certificate Transparency search failed or timed out")
 

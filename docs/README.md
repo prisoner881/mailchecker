@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.2.3** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.3`. `mailchecker --version` prints that line too.
+Current version: **0.2.4** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.4`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -83,19 +83,23 @@ Input files may be CSV (the first column is used, and a `Domain` or `Domain Name
 DNS offers no way to list a domain's DKIM selectors. A key can only be found by asking for the right name (`<selector>._domainkey.<domain>`). mailchecker works out which names to ask for, then asks for all of them. It does not stop at the first hit: most domains sign with several selectors (one per sending service), and a weak key on any of them matters.
 
 1. **Does anything exist under `_domainkey`?** Under RFC 8020, an NXDOMAIN answer for `_domainkey.<domain>` means nothing exists beneath it. The domain publishes no DKIM keys, and the result is reported with high confidence instead of "selector not found". The large guessing list is skipped. A few targeted selectors are still tried, which catches nameservers that wrongly answer NXDOMAIN; those are flagged.
-2. **Wildcard detection.** A random selector is queried. A wildcard TXT or CNAME would make every guess look valid, so matches identical to the wildcard are discounted. A revoked wildcard key (an empty `p=`) is recognized as an explicit "no other selectors are valid" statement.
+2. **Wildcard detection.** A random selector is queried. A wildcard TXT or CNAME would make every guess look valid, so matches identical to the wildcard are discounted. A revoked wildcard key (an empty `p=`) is recognized as an explicit "no other selectors are valid" statement. If the random selector "exists" with no records at all, the nameservers answer as if every name exists: non-standard behaviour, or a wildcard of another record type. The `_domainkey` inference is then marked unreliable, and the tool never concludes "no DKIM" for that domain.
 3. **Candidates, each recorded with where it came from:**
    * selectors you supply (`-s`, or `MAILCHECKER_DKIM_SELECTORS`);
    * selectors used by the services the domain is seen to use. About 30 hosted mailbox, security-gateway and bulk-sending services are recognized. They are identified from MX host names, the network owner of MX addresses (RDAP), every SPF include in the full tree, apex verification TXT records, and the target of a wildcard CNAME;
+   * account-specific selectors derived from SPF includes that embed an account ID. For example, an include of `12345.spf08.hubspotemail.net` gives `hs1-12345` and `hs2-12345`;
+   * selectors named after the organization: its domain label (`example`), plus variants with digits, the year, or `dkim`/`mail`;
    * selector names found in Certificate Transparency logs (optional, `--dkim-ct`; rarely productive, because certificates can't name `_domainkey` hosts);
    * generated date-style selectors (`2026`, `202611`, `s2026`, …);
    * about 150 common selectors (`--no-dkim-guess` turns these off).
 4. **Every candidate is looked up**, with CNAMEs followed. A CNAME to a name that doesn't exist is reported. If the target's domain isn't registered at all, that is flagged as a takeover risk: anyone who registers that domain could sign mail as yours.
 5. **Every key is parsed for real** (exact modulus size, not an estimate from the record length).
 
-The result says how each selector was found (`found_via` in JSON). It also reports the hosted-mailbox tenant name when a cloud office suite's DKIM delegation reveals it.
+Each key is attributed to a service. `hosted_by` comes from its CNAME target, which is reliable. When there's no CNAME, `likely_service` is filled in when exactly one detected service uses that selector name; it's shown with a `?` in the console and CSV, for example `m1 (rsa 1024, Marketo?)`. `found_via` records only which hint caused the lookup. It is not an attribution: Atlassian and SendGrid both use `s1`/`s2`, and the CNAME tells them apart. The result also reports the hosted-mailbox tenant name when a cloud office suite's DKIM delegation reveals it.
 
-**Confidence:** *high* when keys are found or `_domainkey` is absent. *Low* when names exist under `_domainkey` but none of the candidates matched; supply the selectors with `-s` in that case.
+Some services sign with random per-domain selectors that no DNS-only method can guess (Amazon SES, Postmark). When one of them is detected but none of its keys is found, the report says so (`dkim.random_selectors`). Pass those selectors with `-s`; the `s=` value in a DKIM-Signature header of a message sent through the service gives them.
+
+**Confidence:** *high* when keys are found or `_domainkey` is absent. *Low* when names exist under `_domainkey` but none of the candidates matched, or when the nameservers answer as if every name exists; supply the selectors with `-s` in that case.
 
 ## Output
 

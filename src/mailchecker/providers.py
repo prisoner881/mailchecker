@@ -24,6 +24,10 @@ class Provider:
     rdap: tuple[str, ...] = ()  # lower-case substrings of network owner names
     selectors: tuple[str, ...] = ()  # DKIM selectors, most likely first
     roles: tuple[str, ...] = field(default=("mailbox",))  # mailbox | gateway | sender
+    # (regex on an SPF include target, selector templates using its groups):
+    # selectors that embed an account ID also found in the SPF include.
+    spf_selector_patterns: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    random_selectors: bool = False  # signs with unguessable per-domain selectors
 
 
 PROVIDERS: tuple[Provider, ...] = (
@@ -47,7 +51,7 @@ PROVIDERS: tuple[Provider, ...] = (
              verification=("amazonses:",),
              dkim_cname=("dkim.amazonses.com",),
              rdap=("amazon",),
-             selectors=("amazonses", "ses"), roles=("sender",)),
+             selectors=("amazonses", "ses"), roles=("sender",), random_selectors=True),
     Provider("proofpoint", "Proofpoint",
              mx=("pphosted.com", "ppe-hosted.com"),
              spf=("pphosted.com", "ppe-hosted.com"),
@@ -80,7 +84,7 @@ PROVIDERS: tuple[Provider, ...] = (
     Provider("mailchimp", "Mailchimp / Mandrill",
              spf=("mcsv.net", "mandrillapp.com", "mailchimp"),
              verification=("mandrill_verify.",),
-             dkim_cname=("dkim.mcsv.net", "mandrillapp.com"),
+             dkim_cname=("mcsv.net", "mandrillapp.com"),
              selectors=("k1", "k2", "k3", "mte1", "mte2", "mandrill"), roles=("sender",)),
     Provider("mailgun", "Mailgun",
              mx=("mailgun.org",),
@@ -96,12 +100,13 @@ PROVIDERS: tuple[Provider, ...] = (
     Provider("postmark", "Postmark",
              spf=("mtasv.net", "postmarkapp.com"),
              dkim_cname=("mtasv.net",),
-             selectors=("pm", "postmark", "pm1", "pm2"), roles=("sender",)),
+             selectors=("pm", "postmark", "pm1", "pm2"), roles=("sender",), random_selectors=True),
     Provider("hubspot", "HubSpot",
              spf=("hubspotemail.net", "hubspot"),
              verification=("hubspot-developer-verification=",),
              dkim_cname=("hubspotemail.net",),
-             selectors=("hs1", "hs2", "hubspot"), roles=("sender",)),
+             selectors=("hs1", "hs2", "hubspot"), roles=("sender",),
+             spf_selector_patterns=((r"^(\d+)\.spf\d*\.hubspotemail\.net$", ("hs1-{0}", "hs2-{0}")),)),
     Provider("salesforce", "Salesforce / Marketing Cloud",
              spf=("salesforce.com", "exacttarget.com"),
              dkim_cname=("exacttarget.com", "salesforce.com"),
@@ -145,12 +150,14 @@ PROVIDERS: tuple[Provider, ...] = (
              selectors=("mail", "brevo1", "brevo2"), roles=("sender",)),
     Provider("constantcontact", "Constant Contact",
              spf=("constantcontact.com",),
+             dkim_cname=("ccsend.com",),
              selectors=("ctct1", "ctct2"), roles=("sender",)),
     Provider("klaviyo", "Klaviyo",
              spf=("klaviyo",),
              selectors=("kl", "kl2"), roles=("sender",)),
     Provider("intercom", "Intercom",
              spf=("intercom.io",),
+             dkim_cname=("intercom.io",),
              selectors=("intercom", "ic"), roles=("sender",)),
     Provider("freshworks", "Freshdesk / Freshworks",
              spf=("freshdesk.com", "freshemail.io"),
@@ -160,6 +167,14 @@ PROVIDERS: tuple[Provider, ...] = (
              verification=("atlassian-domain-verification=",),
              dkim_cname=("atlassian.net",),
              selectors=("s1", "s2"), roles=("sender",)),
+    Provider("marketo", "Marketo",
+             spf=("mktomail.com",),
+             dkim_cname=("mktomail.com", "marketo"),
+             selectors=("m1", "m2", "m3"), roles=("sender",)),
+    Provider("cvent", "Cvent",
+             spf=("cvent",),
+             dkim_cname=("eventscloud.com", "cvent"),
+             selectors=("krs",), roles=("sender",)),
     Provider("ionos", "IONOS",
              mx=("ionos.com", "ionos.de", "1and1.com", "kundenserver.de"),
              spf=("_spf.perfora.net", "_spf-us.ionos.com", "ionos"),
@@ -231,3 +246,16 @@ def cloud_tenant_from_cname(target: str) -> str:
     selector1-example-com._domainkey.<tenant>.onmicrosoft.com."""
     m = _TENANT.search(target.lower().rstrip("."))
     return m.group(1) if m else ""
+
+
+def selectors_from_spf_target(target: str) -> list[tuple["Provider", str]]:
+    """Selectors derivable from an SPF include target that embeds an account ID,
+    e.g. 12345.spf08.hubspotemail.net -> hs1-12345, hs2-12345."""
+    out = []
+    t = target.lower().rstrip(".")
+    for p in PROVIDERS:
+        for pattern, templates in p.spf_selector_patterns:
+            m = re.match(pattern, t)
+            if m:
+                out += [(p, tpl.format(*m.groups())) for tpl in templates]
+    return out

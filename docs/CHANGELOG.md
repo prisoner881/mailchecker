@@ -5,6 +5,37 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.4 — 2026-11-29
+
+DKIM selector discovery improvements, measured on 13 real domains: 88 → 96
+keys found, with no false hits.
+
+### Added
+- **Account-specific selectors from SPF includes.** An include that embeds
+  an account ID yields that account's selectors. HubSpot first:
+  `<id>.spfNN.hubspotemail.net` gives `hs1-<id>` and `hs2-<id>`. Found
+  `spf_account:<service>` in `found_via`.
+- **Organization-name selectors:** the domain label and variants (`example`,
+  `example1`, `example2`, `exampledkim`, `example<year>`, …). Found
+  `org_name`.
+- **Service recognition:** Marketo (`m1`/`m2`/`m3`) and Cvent. Recognized
+  DKIM CNAME targets now include every Mailchimp `mcsv.net` host (not just
+  `dkim.mcsv.net`), Constant Contact (`ccsend.com`) and Intercom.
+- **`likely_service`** for keys without a CNAME, when exactly one detected
+  service uses the selector. Shown with `?`.
+- **Coverage note** (`dkim.random_selectors`) when a service that signs with
+  unguessable random selectors (Amazon SES, Postmark) is detected but none of
+  its keys could be found.
+- **Detection of nameservers that answer "exists" for missing names**
+  (`dkim.noerror_everything`). The `_domainkey` inference is marked
+  `unreliable` and the tool never concludes "no DKIM" for such domains.
+  Seen on two of the 13 test domains.
+
+### Changed
+- The console and CSV DKIM summaries show each key's service (`s1 (rsa
+  2048, SendGrid)`), taken from the CNAME target, so keys are no longer
+  credited to whichever service's hint led to the lookup.
+
 ## 0.2.3 — 2026-11-29
 
 ### Changed

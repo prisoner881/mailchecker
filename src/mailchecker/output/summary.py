@@ -14,7 +14,8 @@ def dkim_selectors(rep: DomainReport) -> str:
         else:
             kt = s.get("key_type") or "?"
             bits = s.get("bits")
-            parts.append(f"{s['selector']} ({kt}{' ' + str(bits) if bits else ''})")
+            who = s.get("hosted_by") or (f"{s['likely_service']}?" if s.get("likely_service") else "")
+            parts.append(f"{s['selector']} ({kt}{' ' + str(bits) if bits else ''}{', ' + who if who else ''})")
     return ", ".join(parts)
 
 

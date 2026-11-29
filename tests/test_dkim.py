@@ -128,3 +128,67 @@ def test_helpers():
 
     sels = generated_selectors(dt.date(2026, 3, 15))
     assert "2026" in sels and "202603" in sels and "202512" in sels
+
+
+def test_hubspot_account_selectors_from_spf_include():
+    zone = {"hs1-20250970._domainkey.example.com": {"TXT": [f"k=rsa; t=s; p={P2048}"]},
+            "hs2-20250970._domainkey.example.com": {"TXT": [f"k=rsa; t=s; p={P2048}"]}}
+    ctx = make_ctx(zone, dkim_brute=False)
+    ctx.report.sends_mail = True
+    ctx.check("spf").data["includes"] = ["20250970.spf08.hubspotemail.net"]
+    c = run(dkim.run(ctx))
+    found = {s["selector"]: s for s in c.data["selectors"]}
+    assert set(found) == {"hs1-20250970", "hs2-20250970"}
+    assert found["hs1-20250970"]["found_via"] == ["spf_account:HubSpot"]
+    assert found["hs1-20250970"]["likely_service"] == "HubSpot"
+
+
+def test_organization_name_selector():
+    ctx = make_ctx({"pima._domainkey.pima.edu": {"TXT": [f"v=DKIM1; k=rsa; p={P2048}"]}}, domain="pima.edu",
+                   dkim_brute=False)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    assert [s["selector"] for s in c.data["selectors"]] == ["pima"]
+    assert c.data["selectors"][0]["found_via"] == ["org_name"]
+
+
+def test_cname_targets_label_the_service():
+    zone = {"dkim2.mcsv.net": {"TXT": [f"v=DKIM1; p={P2048}"]},
+            "100._domainkey.dkim1.ccsend.com": {"TXT": [f"v=DKIM1; p={P2048}"]}}
+    ctx = make_ctx(zone, cnames={"k2._domainkey.example.com": "dkim2.mcsv.net",
+                                 "ctct1._domainkey.example.com": "100._domainkey.dkim1.ccsend.com"})
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    hosted = {s["selector"]: s["hosted_by"] for s in c.data["selectors"]}
+    assert hosted == {"k2": "Mailchimp / Mandrill", "ctct1": "Constant Contact"}
+
+
+def test_noerror_for_everything_makes_the_node_unreliable():
+    class Lying(type(make_ctx({}).dns.backend)):
+        async def resolve(self, name, rdtype):
+            ans = await super().resolve(name, rdtype)
+            if ans.nxdomain and "._domainkey." in name:
+                from mailchecker.dns import NOERROR, Answer
+
+                return Answer(name, rdtype, NOERROR)
+            return ans
+
+    ctx = make_ctx({}, dkim_brute=False)
+    ctx.dns.backend = Lying({})
+    ctx.report.sends_mail = True
+    ctx.report.mail_profile = "active"
+    c = run(dkim.run(ctx))
+    assert c.data["domainkey_node"] == "unreliable"
+    assert status_of(c, "noerror_everything") == "INFO"
+    assert status_of(c, "not_found") == "WARN" and c.confidence == "low"
+    assert status_of(c, "none") is None  # never claims "no DKIM" on such servers
+
+
+def test_random_selector_service_gets_a_coverage_note():
+    ctx = make_ctx({"s1._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}"]}}, dkim_brute=False,
+                   dkim_selectors=["s1"])
+    ctx.report.sends_mail = True
+    ctx.check("spf").data["sending_service_keys"] = ["amazon_ses"]
+    c = run(dkim.run(ctx))
+    f = next(x for x in c.findings if x.id == "dkim.random_selectors")
+    assert f.status.value == "INFO" and "Amazon SES" in f.message
