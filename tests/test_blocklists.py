@@ -170,3 +170,17 @@ def test_listing_of_inbound_only_mx_is_downgraded(monkeypatch):
     msgs = sorted((f.status.value, f.message) for f in c.findings if f.id == "blocklists.listed_major")
     assert msgs[0][0] == "FAIL" and "2.2.2.2" in msgs[0][1]
     assert msgs[1][0] == "WARN" and "Inbound-only MX address 1.1.1.1" in msgs[1][1]
+
+
+def test_listings_on_one_list_are_grouped(monkeypatch):
+    zones = (Zone("major", "Major list", "bl.major.test", "ip", test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    ips = ["1.1.1.1", "1.1.1.2", "1.1.1.3"]
+    ctx = make_ctx({f"{'.'.join(reversed(ip.split('.')))}.bl.major.test": {"A": ["127.0.0.2"]} for ip in ips},
+                   blocklists=True)
+    ctx.check("spf").data.update(own_ips=ips, relay_ips=[])
+    c = run(blocklists.run(ctx))
+    hits = [f for f in c.findings if f.id == "blocklists.listed_major"]
+    assert len(hits) == 1 and hits[0].status.value == "FAIL"
+    assert hits[0].message.startswith("3 SPF addresses are listed on Major list: 1.1.1.1, 1.1.1.2, 1.1.1.3")
+    assert len(c.data["listings"]) == 3

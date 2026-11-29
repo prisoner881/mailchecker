@@ -56,7 +56,8 @@ ZONES: tuple[Zone, ...] = (
     Zone("mailspike", "Mailspike", "bl.mailspike.net", "ip", homepage="https://mailspike.org/"),
     Zone("psbl", "PSBL", "psbl.surriel.com", "ip", homepage="https://psbl.org/"),
     Zone("dronebl", "DroneBL", "dnsbl.dronebl.org", "ip", ipv6=True, homepage="https://dronebl.org/lookup"),
-    Zone("uceprotect1", "UCEPROTECT Level 1", "dnsbl-1.uceprotect.net", "ip",
+    # WARN, not FAIL: aggressive listing policy and little use by large receivers.
+    Zone("uceprotect1", "UCEPROTECT Level 1", "dnsbl-1.uceprotect.net", "ip", severity="WARN",
          homepage="https://www.uceprotect.net/en/rblcheck.php"),
     Zone("uceprotect2", "UCEPROTECT Level 2 (network)", "dnsbl-2.uceprotect.net", "ip", severity="WARN",
          homepage="https://www.uceprotect.net/en/rblcheck.php"),
@@ -314,6 +315,8 @@ async def run(ctx: Ctx) -> CheckResult:
     results = await asyncio.gather(*(look(*lk) for lk in lookups))
     listings, refused, errors, scores = [], [], [], []
     aggregated: dict[str, tuple[Zone, list]] = {}
+    # One finding per (list, kind of address): (finding id, status, kind, zone) -> (zone, note, [(item, detail)])
+    groups: dict[tuple[str, str, str, str], tuple[Zone, str, list]] = {}
     from ..models import Status
 
     for z, target, role, state, codes, reason in results:
@@ -334,26 +337,18 @@ async def run(ctx: Ctx) -> CheckResult:
                 # Someone else's (often shared) relay: it still affects delivery
                 # of this domain's mail, but only its operator can delist it.
                 sev = {"FAIL": "WARN", "WARN": "INFO"}.get(sev, sev)
-                c.add(f"relay_listed_{z.key}", Status(sev),
-                      f"Third-party relay {target} ({host}, named in SPF) is listed on {z.name}{policy}",
-                      "This is the provider's infrastructure, often shared with other customers; only "
-                      "the provider can delist it. " + detail)
+                groups.setdefault((f"relay_listed_{z.key}", sev, "relay", z.key), (z, policy, []))[2].append(
+                    (f"{target} ({host})", detail))
             elif role == "MX" and spf_known and target not in sending:
                 # Blocklists rate sending; an address that only receives the
                 # domain's mail is affected only if it also sends (bounces).
                 sev = {"FAIL": "WARN", "WARN": "INFO"}.get(sev, sev)
                 listing["inbound_only"] = True
-                hosted = mx.get("inbound_providers") or []
-                who = (f"the {hosted[0]} gateway's infrastructure, often shared with its other customers; only "
-                       f"the provider can delist it. ") if hosted else ""
-                c.add(f"listed_{z.key}", Status(sev),
-                      f"Inbound-only MX address {target} is listed on {z.name}{policy}",
-                      "Blocklists rate sending reputation; this address only receives the domain's mail (SPF "
-                      f"does not name it), so the listing matters mainly if it also sends, e.g. bounces. {who}"
-                      + detail)
+                groups.setdefault((f"listed_{z.key}", sev, "inbound", z.key), (z, policy, []))[2].append(
+                    (target, detail))
             else:
-                what = f"{role} address {target}" if z.kind == "ip" else f"domain {target}"
-                c.add(f"listed_{z.key}", Status(sev), f"{what} is listed on {z.name}{policy}", detail)
+                kind = role if z.kind == "ip" else "domain"
+                groups.setdefault((f"listed_{z.key}", sev, kind, z.key), (z, policy, []))[2].append((target, detail))
             listings.append(listing)
         elif state == "score":
             val = score_value(codes)
@@ -377,6 +372,33 @@ async def run(ctx: Ctx) -> CheckResult:
             refused.append(z.name)
         elif state == "error":
             errors.append(z.name)
+    for (fid, sev, kind, _), (z, policy, items) in groups.items():
+        names = [i for i, _ in items]
+        n = len(names)
+        shown = ", ".join(names[:8]) + (f" and {n - 8} more" if n > 8 else "")
+        first_detail = items[0][1]
+        if kind == "relay":
+            msg = (f"Third-party relay {shown}, named in SPF, is listed on {z.name}{policy}" if n == 1 else
+                   f"{n} third-party relays named in SPF are listed on {z.name}{policy}: {shown}")
+            detail = ("This is the provider's infrastructure, often shared with other customers; only the provider "
+                      "can delist it. " + first_detail)
+        elif kind == "inbound":
+            hosted = mx.get("inbound_providers") or []
+            who = (f"This is the {hosted[0]} gateway's infrastructure, often shared with its other customers; only "
+                   "the provider can delist it. ") if hosted else ""
+            msg = (f"Inbound-only MX address {shown} is listed on {z.name}{policy}" if n == 1 else
+                   f"{n} inbound-only MX addresses are listed on {z.name}{policy}: {shown}")
+            detail = ("Blocklists rate sending reputation; these addresses only receive the domain's mail (SPF does "
+                      f"not name them), so the listing matters mainly if they also send, e.g. bounces. {who}"
+                      + first_detail)
+        elif kind == "domain":
+            msg = f"Domain {shown} is listed on {z.name}{policy}"
+            detail = first_detail
+        else:
+            msg = (f"{kind} address {shown} is listed on {z.name}{policy}" if n == 1 else
+                   f"{n} {kind} addresses are listed on {z.name}{policy}: {shown}")
+            detail = first_detail
+        c.add(fid, Status(sev), msg, detail)
     for key, (z, hits) in aggregated.items():
         scope = "whole networks (ASNs)" if key.startswith("uceprotect") else "a whole country's address space"
         shown = ", ".join(f"{ip} ({'relay' if role == 'relay' else role})" for ip, role in hits[:6])

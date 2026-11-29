@@ -5,6 +5,19 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.12 — 2026-11-29
+
+Changes from testing domains in NAICS sectors 48–49 (transportation).
+
+### Changed
+- **One finding per blocklist and kind of address** (MX, SPF, inbound-only
+  MX, third-party relay), listing every address. One domain had four
+  near-identical FAILs and eight near-identical WARNs for addresses on the
+  same two lists. Every listing is still in the data.
+- **UCEPROTECT Level 1 listings are WARN, not FAIL.** Given the list's
+  aggressive listing policy and little use by large receivers, a FAIL
+  overstated the likely impact on mail delivery.
+
 ## 0.2.11 — 2026-11-29
 
 Improvement from testing domains in NAICS sectors 44–45 (retail).

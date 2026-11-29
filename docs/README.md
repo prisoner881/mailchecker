@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.2.11** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.11`. `mailchecker --version` prints that line too.
+Current version: **0.2.12** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.12`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -175,7 +175,8 @@ IP blocklists are queried for the MX addresses and for the addresses the domain'
   * `MAILCHECKER_ABUSIX_KEY` adds Abusix Mail Intelligence.
 * **Inbound-only MX addresses.** Blocklists rate sending reputation. A listing of an MX address that SPF does not name as a sender is one severity level lower, and notes that it matters mainly if the address also sends mail (bounces). For a recognized security gateway, it also notes that the provider has to delist it. Without an evaluated SPF record, no address is treated as inbound-only.
 * **Network-wide lists.** Lists that cover whole networks or countries (UCEPROTECT Level 3, Services.net) produce one INFO finding naming the affected addresses, not one per address. The data still records every listing.
-* **Severity.** A listing on a major list is a `FAIL`. Network-wide lists, policy lists (address ranges not meant to send mail directly) and lower-confidence lists give a `WARN` or `INFO`.
+* **Grouping.** Listings on one list are reported as one finding per kind of address (MX, SPF, inbound-only MX, third-party relay), naming every listed address.
+* **Severity.** A listing on a major list is a `FAIL`. UCEPROTECT Level 1 is a `WARN`, given its aggressive listing policy and little use by large receivers. Network-wide lists, policy lists (address ranges not meant to send mail directly) and lower-confidence lists give a `WARN` or `INFO`.
 
 Lists used:
 
