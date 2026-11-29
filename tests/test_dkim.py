@@ -108,6 +108,8 @@ def test_dangling_cname_and_cloud_tenant():
     c = run(dkim.run(ctx))
     assert c.data["cloud_tenant"] == "contoso"
     assert status_of(c, "dangling_cname") == "WARN"
+    f = next(x for x in c.findings if x.id == "dkim.dangling_cname")
+    assert "rotation" in f.message and "Mail is unaffected while the other selector signs" in f.detail
     assert status_of(c, "dangling_cname_takeover") == "FAIL"
 
 

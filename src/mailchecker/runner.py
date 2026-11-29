@@ -68,6 +68,10 @@ async def evaluate(run: RunState, domain_name: str, index: int = 0,
         _guard(ctx, "dmarc", dmarc.run(ctx)),
     )
     report.sends_mail = bool(ctx.data("spf").get("authorizes_senders"))
+    try:
+        mx.rdns_findings(ctx)  # needs SPF's view of which addresses send
+    except Exception as e:  # noqa: BLE001
+        ctx.check("mx").error("internal", f"Reverse DNS evaluation failed: {e}")
 
     step("DKIM / MTA-STS")
     await asyncio.gather(

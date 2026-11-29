@@ -5,6 +5,29 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.3 — 2026-11-29
+
+### Changed
+- **Missing reverse DNS on inbound-only MX addresses is INFO.** It used to
+  be a WARN. The WARN remains for MX addresses that SPF also names, since
+  they send the domain's mail. The reverse-DNS findings are now evaluated
+  after SPF, as a separate step (`mx.rdns_findings`). New finding IDs:
+  `mx.no_ptr_inbound`, `mx.fcrdns_inbound`.
+- **Network-wide blocklists report one finding.** Lists that cover whole
+  networks or countries (UCEPROTECT Level 3, Services.net) produce one
+  INFO finding with the affected addresses, instead of one per address.
+  Every listing is still in the data.
+- **A missing Microsoft 365-style DKIM selector target** (one of the hosted
+  service's rotating pair) is described as a rotation risk: mail is
+  unaffected until the service rotates onto that selector. Other dangling
+  selectors keep the "mail signed with it would fail DKIM" wording.
+
+### Added
+- **Internal SOA primary names** are reported (`nameservers.soa_internal_name`):
+  a private-use suffix such as `.local`, a name that doesn't exist in public
+  DNS, or a name that resolves only to private addresses. It exposes internal
+  naming. Such a name is no longer also reported as a possible hidden primary.
+
 ## 0.2.2 — 2026-11-29
 
 ### Changed

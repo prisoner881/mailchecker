@@ -82,6 +82,20 @@ def test_subdomain_alias_warns():
 def test_hidden_primary_noted_without_direct_queries():
     zone = {"example.com": {"SOA": ["hidden.example.net hostmaster.example.com 2026010101 7200 900 1209600 3600"],
                             "NS": ["ns1.example.com", "ns2.example.com"]},
-            "ns1.example.com": {"A": ["8.8.8.8"]}, "ns2.example.com": {"A": ["9.9.9.9"]}}
+            "ns1.example.com": {"A": ["8.8.8.8"]}, "ns2.example.com": {"A": ["9.9.9.9"]},
+            "hidden.example.net": {"A": ["1.1.1.1"]}}
     c = run(nameservers.run(make_ctx(zone)))
     assert status_of(c, "primary_not_in_ns") == "INFO"
+    assert status_of(c, "soa_internal_name") is None
+
+
+def test_internal_soa_primary_name():
+    base = {"NS": ["ns1.example.com"]}
+    for mname, why in (("dc01.corp.local", ".local"), ("gone.example.net", "does not exist"),
+                       ("priv.example.net", "private addresses")):
+        zone = {"example.com": dict(base, SOA=[f"{mname} h.example.com 2026010101 7200 900 1209600 3600"]),
+                "ns1.example.com": {"A": ["8.8.8.8"]}, "priv.example.net": {"A": ["10.1.2.3"]}}
+        c = run(nameservers.run(make_ctx(zone)))
+        f = next(x for x in c.findings if x.id == "nameservers.soa_internal_name")
+        assert f.status.value == "INFO" and why in f.message and mname in f.message
+        assert status_of(c, "primary_not_in_ns") is None  # not double-reported

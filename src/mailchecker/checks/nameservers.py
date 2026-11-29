@@ -38,6 +38,24 @@ def _soa_fields(soa: str) -> dict | None:
         return None
 
 
+INTERNAL_SUFFIXES = (".local", ".localdomain", ".internal", ".intranet", ".lan", ".corp", ".home", ".private",
+                     ".localhost", ".home.arpa")
+
+
+async def mname_internal(ctx: Ctx, mname: str) -> str:
+    """Why the SOA's primary name looks internal/non-public ("" if it doesn't)."""
+    if "." not in mname:
+        return "is a single-label name"
+    if mname.endswith(INTERNAL_SUFFIXES):
+        return f"uses the private-use suffix .{mname.rsplit('.', 1)[1]}"
+    ips, answers = await ctx.dns.addresses(mname)
+    if all(a.nxdomain for a in answers):
+        return "does not exist in public DNS"
+    if ips and not any(is_public_ip(i) for i in ips):
+        return f"resolves only to private addresses ({', '.join(ips[:3])})"
+    return ""
+
+
 def soa_findings(c: CheckResult, soa: dict) -> None:
     if not re.fullmatch(r"(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{2}", str(soa["serial"])):
         c.info("soa_serial_format", f"SOA serial {soa['serial']} is not in the YYYYMMDDnn format (a convention)")
@@ -104,10 +122,16 @@ async def run(ctx: Ctx) -> CheckResult:
     if soa:
         c.data["soa"] = soa
         soa_findings(c, soa)
+        why_internal = await mname_internal(ctx, soa["mname"])
+        c.data["soa_mname_internal"] = bool(why_internal)
+        if why_internal:
+            c.info("soa_internal_name", f"The SOA names an internal primary nameserver, {soa['mname']}, which "
+                   f"{why_internal}", "Harmless for resolution (a hidden primary is common), but it exposes "
+                   "internal host naming to anyone who looks.")
 
     if ctx.settings.passive or not ctx.dns.supports_direct:
         why = "--passive" if ctx.settings.passive else "--dns doh"
-        if soa and soa["mname"] not in hosts:
+        if soa and soa["mname"] not in hosts and not c.data.get("soa_mname_internal"):
             c.info("primary_not_in_ns", f"Primary nameserver {soa['mname']} named in the SOA is not among the NS "
                    "records (a hidden primary?); the parent's list could not be checked")
         c.info("direct_skipped", f"Direct nameserver queries skipped ({why}): authority, serials, delegation, "
@@ -186,7 +210,7 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
             return
         c.data["parent_ns"] = sorted(parent_ns)
         mname = (c.data.get("soa") or {}).get("mname")
-        if mname:
+        if mname and not c.data.get("soa_mname_internal"):  # an internal primary is already reported
             if mname in parent_ns:
                 c.ok("primary_at_parent", f"Primary nameserver {mname} (SOA) is listed at the parent")
             else:

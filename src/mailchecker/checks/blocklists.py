@@ -38,6 +38,7 @@ class Zone:
     ipv6: bool = False
     ipv4: bool = True
     score: bool = False  # a reputation score (127.0.4.<0-100>), not a listing
+    aggregate: bool = False  # lists whole networks/countries: report all hits as one finding
     key_env: str = ""  # needs an API key; zone contains {key}
     homepage: str = ""
 
@@ -59,7 +60,7 @@ ZONES: tuple[Zone, ...] = (
          homepage="https://www.uceprotect.net/en/rblcheck.php"),
     Zone("uceprotect2", "UCEPROTECT Level 2 (network)", "dnsbl-2.uceprotect.net", "ip", severity="WARN",
          homepage="https://www.uceprotect.net/en/rblcheck.php"),
-    Zone("uceprotect3", "UCEPROTECT Level 3 (ASN)", "dnsbl-3.uceprotect.net", "ip", severity="INFO",
+    Zone("uceprotect3", "UCEPROTECT Level 3 (ASN)", "dnsbl-3.uceprotect.net", "ip", severity="INFO", aggregate=True,
          homepage="https://www.uceprotect.net/en/rblcheck.php"),
     Zone("nixspam", "NiX Spam", "ix.dnsbl.manitu.net", "ip", homepage="https://www.nixspam.net/"),
     Zone("gbudb", "GBUdb Truncate", "truncate.gbudb.net", "ip", homepage="https://www.gbudb.com/"),
@@ -99,7 +100,7 @@ ZONES: tuple[Zone, ...] = (
          homepage="https://www.spamsources.fabel.dk/"),
     Zone("anonmails", "Anonmails DNSBL", "spam.dnsbl.anonmails.de", "ip", severity="WARN",
          homepage="https://anonmails.de/dnsbl.php"),
-    Zone("servicesnet", "Services.net (country list)", "korea.services.net", "ip", severity="INFO",
+    Zone("servicesnet", "Services.net (country list)", "korea.services.net", "ip", severity="INFO", aggregate=True,
          homepage="https://korea.services.net/"),
     Zone("torexit", "Tor exit nodes", "torexit.dan.me.uk", "ip", severity="INFO", listed=("127.0.0.100",),
          homepage="https://www.dan.me.uk/dnsbl"),
@@ -309,6 +310,7 @@ async def run(ctx: Ctx) -> CheckResult:
 
     results = await asyncio.gather(*(look(*lk) for lk in lookups))
     listings, refused, errors, scores = [], [], [], []
+    aggregated: dict[str, tuple[Zone, list]] = {}
     from ..models import Status
 
     for z, target, role, state, codes, reason in results:
@@ -321,7 +323,9 @@ async def run(ctx: Ctx) -> CheckResult:
             policy = " (policy list: address not meant to send mail directly)" if z.key.startswith("spamhaus_zen") \
                 and sev == "WARN" else ""
             detail = (reason + " " if reason else "") + (f"Lookup/delist: {z.homepage}" if z.homepage else "")
-            if role == "relay":
+            if z.aggregate:
+                aggregated.setdefault(z.key, (z, []))[1].append((target, role))
+            elif role == "relay":
                 host = relays.get(target, "")
                 listing["relay_host"] = host
                 # Someone else's (often shared) relay: it still affects delivery
@@ -357,6 +361,13 @@ async def run(ctx: Ctx) -> CheckResult:
             refused.append(z.name)
         elif state == "error":
             errors.append(z.name)
+    for key, (z, hits) in aggregated.items():
+        scope = "whole networks (ASNs)" if key.startswith("uceprotect") else "a whole country's address space"
+        shown = ", ".join(f"{ip} ({'relay' if role == 'relay' else role})" for ip, role in hits[:6])
+        more = f" and {len(hits) - 6} more" if len(hits) > 6 else ""
+        c.add(f"listed_{key}", Status(z.severity), f"{len(hits)} address(es) are in ranges listed by {z.name}, "
+              f"which lists {scope}", f"{shown}{more}. Such listings reflect the network's or country's "
+              "reputation, not these addresses'. " + (f"Lookup: {z.homepage}" if z.homepage else ""))
     if refused:
         names = sorted(set(refused))
         c.info("refused", f"Queries refused by: {', '.join(names)} (resolver blocked or over its free limit); "

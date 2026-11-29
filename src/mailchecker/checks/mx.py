@@ -130,15 +130,7 @@ async def run(ctx: Ctx) -> CheckResult:
             if ip not in rdns_targets:
                 rdns_targets.append(ip)
     rdns = await asyncio.gather(*(_fcrdns(ctx, ip) for ip in rdns_targets))
-    no_ptr = [r["ip"] for r in rdns if not r["ptr"] and not r["failed"]]
-    unconfirmed = [r["ip"] for r in rdns if r["ptr"] and not r["fcrdns"]]
-    if no_ptr:
-        c.warn("no_ptr", f"No reverse DNS (PTR) for {', '.join(no_ptr)}",
-               "Many receivers distrust mail from addresses without reverse DNS.")
-    if unconfirmed:
-        c.warn("fcrdns", f"Reverse DNS does not resolve back (not forward-confirmed) for {', '.join(unconfirmed)}")
-    if rdns and not no_ptr and not unconfirmed:
-        c.ok("rdns", "All MX addresses have forward-confirmed reverse DNS")
+    # Findings come from rdns_findings(), once SPF says which addresses send.
 
     # Inbound mail service.
     found: dict[str, str] = {}
@@ -175,3 +167,43 @@ async def run(ctx: Ctx) -> CheckResult:
         network_owners=owners,
     )
     return c
+
+
+def rdns_findings(ctx: Ctx) -> None:
+    """Reverse-DNS findings for the MX addresses. Run after SPF: reverse DNS
+    matters for addresses that *send* mail, so an inbound-only MX address
+    without it is INFO, not WARN."""
+    c = ctx.check("mx")
+    rdns = c.data.get("reverse_dns") or []
+    if not rdns:
+        return
+    spf = ctx.data("spf")
+    known = "record" in spf and "own_ips" in spf  # SPF was evaluated
+    sending = set(spf.get("own_ips") or []) | {r["ip"] for r in spf.get("relay_ips") or []}
+
+    def split(ips):
+        if not known:
+            return ips, []  # can't tell: assume they send
+        return [i for i in ips if i in sending], [i for i in ips if i not in sending]
+
+    no_ptr = [r["ip"] for r in rdns if not r["ptr"] and not r["failed"]]
+    unconfirmed = [r["ip"] for r in rdns if r["ptr"] and not r["fcrdns"]]
+    inbound_note = ("These addresses only receive mail for the domain (SPF does not name them), and reverse DNS "
+                    "matters mainly for sending addresses.")
+    send_np, in_np = split(no_ptr)
+    send_un, in_un = split(unconfirmed)
+    if send_np:
+        c.warn("no_ptr", f"No reverse DNS (PTR) for {', '.join(send_np)}",
+               "These addresses also send the domain's mail; many receivers distrust mail from addresses "
+               "without reverse DNS." if known else "Many receivers distrust mail from addresses without "
+               "reverse DNS.")
+    if in_np:
+        c.info("no_ptr_inbound", f"No reverse DNS (PTR) for inbound-only MX address(es) {', '.join(in_np)}",
+               inbound_note)
+    if send_un:
+        c.warn("fcrdns", f"Reverse DNS does not resolve back (not forward-confirmed) for {', '.join(send_un)}")
+    if in_un:
+        c.info("fcrdns_inbound", f"Reverse DNS not forward-confirmed for inbound-only MX address(es) "
+               f"{', '.join(in_un)}", inbound_note)
+    if not no_ptr and not unconfirmed:
+        c.ok("rdns", "All MX addresses have forward-confirmed reverse DNS")

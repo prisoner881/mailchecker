@@ -143,3 +143,17 @@ def test_low_score_on_inbound_only_mx_is_info(monkeypatch):
     assert by_ip["1.1.1.1"].status.value == "INFO" and "inbound-only" in by_ip["1.1.1.1"].message
     assert by_ip["2.2.2.2"].status.value == "WARN"  # a relay that sends the domain's mail
     assert {s["ip"]: s["sends_mail"] for s in c.data["reputation_scores"]} == {"1.1.1.1": False, "2.2.2.2": True}
+
+
+def test_network_wide_list_hits_collapse_into_one_finding(monkeypatch):
+    zones = (Zone("uceprotect3", "UCEPROTECT Level 3 (ASN)", "l3.test", "ip", severity="INFO", aggregate=True,
+                  test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    ips = ["1.1.1.1", "1.1.1.2", "1.1.1.3"]
+    ctx = make_ctx({f"{'.'.join(reversed(ip.split('.')))}.l3.test": {"A": ["127.0.0.2"]} for ip in ips},
+                   blocklists=True)
+    ctx.check("mx").data["ips"] = ips
+    c = run(blocklists.run(ctx))
+    hits = [f for f in c.findings if f.id == "blocklists.listed_uceprotect3"]
+    assert len(hits) == 1 and hits[0].message.startswith("3 address(es)") and "whole networks" in hits[0].message
+    assert len(c.data["listings"]) == 3  # the data still has every listing

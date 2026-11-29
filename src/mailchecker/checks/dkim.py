@@ -359,8 +359,19 @@ async def run(ctx: Ctx) -> CheckResult:
                    f"{target_org} is not registered",
                    "Anyone who registers that domain can publish a key and sign mail as this domain.")
         else:
-            c.warn("dangling_cname", f"Selector {d['selector']} is a CNAME to {d['cname']}, which does not exist",
-                   "The selector is broken (mail signed with it fails DKIM). Remove it or restore the target.")
+            hosted = providers.cloud_tenant_from_cname(d["cname"])
+            if hosted:
+                detail = ("The hosted mailbox service alternates between selector1 and selector2 when it rotates "
+                          "keys. Mail is unaffected while the other selector signs, but a rotation onto this one "
+                          "would make the domain's mail fail DKIM. Republish the key from the service's DKIM "
+                          "settings (rotate keys, or disable and re-enable DKIM).")
+                msg = (f"Selector {d['selector']} points to {d['cname']}, which does not exist: a key rotation "
+                       "onto it would break DKIM")
+            else:
+                detail = ("Mail signed with this selector would fail DKIM. If the selector is no longer used, "
+                          "remove the record; otherwise restore the target.")
+                msg = f"Selector {d['selector']} is a CNAME to {d['cname']}, which does not exist"
+            c.warn("dangling_cname", msg, detail)
 
     # 5. Analyse the keys.
     selectors_out = []

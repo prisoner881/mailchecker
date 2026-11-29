@@ -69,7 +69,7 @@ _KEY_INFO = {
     "partial", "zone", "unsigned", "dane", "implicit_mx", "no_mx", "ruf", "zones_unavailable", "public_resolver",
     "relay_inconclusive", "direct_skipped", "missing", "sender_id", "macros", "rdap_unavailable",
     "lookup_count", "void_count", "banner_ptr", "uceprotect3", "legacy_policy", "no_vmc", "alias",
-    "primary_not_in_ns", "mark_type", "no_expiry", "score_senderscore",
+    "primary_not_in_ns", "mark_type", "no_expiry", "score_senderscore", "soa_internal_name",
 }
 
 

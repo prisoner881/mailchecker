@@ -36,6 +36,7 @@ def test_host_problems_and_provider():
     }
     ctx = make_ctx(zone, cnames={"alias.example.com": "real.example.com"})
     c = run(mx.run(ctx))
+    mx.rdns_findings(ctx)  # SPF not evaluated: addresses are assumed to send
     assert status_of(c, "host_nxdomain") == "FAIL"
     assert status_of(c, "cname") == "WARN"
     assert status_of(c, "private_ip") == "FAIL"
@@ -48,7 +49,9 @@ def test_forward_confirmed_reverse_dns():
     zone = {"example.com": {"MX": ["10 mx.example.com"]},
             "mx.example.com": {"A": ["8.8.8.8"]},
             "8.8.8.8.in-addr.arpa": {"PTR": ["mx.example.com"]}}
-    c = run(mx.run(make_ctx(zone)))
+    ctx = make_ctx(zone)
+    c = run(mx.run(ctx))
+    mx.rdns_findings(ctx)
     assert status_of(c, "rdns") == "PASS"
 
 
@@ -76,3 +79,16 @@ def test_lookup_failures_are_errors_not_absence():
     ctx.dns.backend = Partial(nzone)
     c = run(nameservers.run(ctx))
     assert status_of(c, "ns_lookup") == "ERROR" and status_of(c, "ns_no_address") is None
+
+
+def test_missing_ptr_on_inbound_only_mx_is_info():
+    zone = {"example.com": {"MX": ["10 mx1.provider.test", "20 mx2.example.com"]},
+            "mx1.provider.test": {"A": ["8.8.8.8"]}, "mx2.example.com": {"A": ["9.9.9.9"]}}
+    ctx = make_ctx(zone)
+    run(mx.run(ctx))
+    ctx.check("spf").data.update(record="v=spf1 a:mx2.example.com -all", own_ips=["9.9.9.9"], relay_ips=[])
+    mx.rdns_findings(ctx)
+    c = ctx.check("mx")
+    f = {x.id.split(".", 1)[1]: x for x in c.findings}
+    assert f["no_ptr"].status.value == "WARN" and "9.9.9.9" in f["no_ptr"].message  # also sends
+    assert f["no_ptr_inbound"].status.value == "INFO" and "8.8.8.8" in f["no_ptr_inbound"].message
