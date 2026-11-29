@@ -249,3 +249,15 @@ def test_mistyped_cname_target_is_diagnosed():
     f = next(x for x in c.findings if x.id == "dkim.dangling_cname")
     assert "looks mistyped: s1.domainkey.u1.wl1.sendgrid.net exists" in f.message
     assert c.data["dangling"][0]["suggested_target"] == "s1.domainkey.u1.wl1.sendgrid.net"
+
+
+def test_non_dkim_wildcard_txt_does_not_flood_findings():
+    zone = {"*._domainkey.example.com": {"TXT": ["v=spf1 include:_spf.example.net -all"]},
+            "s1._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}"]}}
+    ctx = make_ctx(zone)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    assert status_of(c, "not_a_key") is None
+    assert status_of(c, "wildcard") == "INFO" and "not a DKIM key" in next(
+        f.message for f in c.findings if f.id == "dkim.wildcard")
+    assert [s["selector"] for s in c.data["selectors"]] == ["s1"] and c.data["domainkey_node"] == "present"

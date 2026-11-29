@@ -5,6 +5,19 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.13 — 2026-11-29
+
+Fix from testing domains in NAICS sector 51 (information).
+
+### Fixed
+- **A wildcard TXT record that is not a DKIM key flooded the report.** One
+  domain answers every name under `_domainkey` with its SPF record, and got
+  214 "not a DKIM key" WARNs, one per guessed selector. Non-DKIM wildcard
+  answers are now treated as the wildcard: reported once, and ignored on
+  guessed selectors.
+- The obsolete-DomainKeys-policy note now requires an `o=` tag, not just the
+  text "o=" anywhere in the record.
+
 ## 0.2.12 — 2026-11-29
 
 Changes from testing domains in NAICS sectors 48–49 (transportation).

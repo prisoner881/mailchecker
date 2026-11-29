@@ -300,7 +300,7 @@ async def run(ctx: Ctx) -> CheckResult:
         node_state = "absent"
     else:
         node_state = "present"
-    legacy = [r for r in dk.records if "o=" in r.lower()]
+    legacy = [r for r in dk.records if re.search(r"(^|;)\s*o\s*=", r, re.IGNORECASE)]
     if legacy:
         c.info("legacy_policy", f"Obsolete DomainKeys policy record at {base} (ignored by receivers)", legacy[0])
 
@@ -308,10 +308,13 @@ async def run(ctx: Ctx) -> CheckResult:
     probe = f"mc-{secrets.token_hex(6)}"
     wc = await _lookup_selector(ctx, probe)
     wildcard_records = set(wc["records"])
+    wildcard_other = set(wc["other"])  # a wildcard TXT that is not a DKIM key (e.g. an SPF record)
     wildcard_cname = wc["cname"]
-    if wildcard_records or wildcard_cname:
-        c.info("wildcard", f"Wildcard at *.{base}" + (f" (CNAME to {wildcard_cname})" if wildcard_cname else "")
-               + "; any selector appears to exist, so matches equal to the wildcard are discounted")
+    if wildcard_records or wildcard_cname or wildcard_other:
+        what = " (CNAME to " + wildcard_cname + ")" if wildcard_cname else (
+            " (a TXT record that is not a DKIM key)" if wildcard_other and not wildcard_records else "")
+        c.info("wildcard", f"Wildcard at *.{base}{what}; any selector appears to exist, so matches equal to the "
+               "wildcard are discounted", next(iter(wildcard_other))[:120] if wildcard_other else "")
     elif wc["rcode"] == "NOERROR":
         # A random name that should not exist "exists" (with no records): the
         # nameservers answer NOERROR for missing names, or a wildcard of another
@@ -393,7 +396,7 @@ async def run(ctx: Ctx) -> CheckResult:
                 dangling.append(r)
             continue
         if not r["records"]:
-            if r["other"] and r["rcode"] == "NOERROR":
+            if r["other"] and r["rcode"] == "NOERROR" and not set(r["other"]) <= wildcard_other:
                 txt = r["other"][0].strip().rstrip(".")
                 if re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", txt, re.IGNORECASE):
                     c.warn("not_a_key", f"Selector {r['selector']} is a TXT record holding the host name {txt}: a "
@@ -552,7 +555,7 @@ async def run(ctx: Ctx) -> CheckResult:
 
     c.data.update(
         domainkey_node=node_state,
-        wildcard=bool(wildcard_records or wildcard_cname),
+        wildcard=bool(wildcard_records or wildcard_cname or wildcard_other),
         selectors=selectors_out,
         selectors_tried=len(cands.order),
         targeted_selectors=targeted,
