@@ -41,9 +41,10 @@ def run(ctx: Ctx) -> CheckResult:
                    "can still be delivered. Publish 'v=DMARC1; p=reject;'")
 
     eall = spf.get("effective_all")
-    if eall == "~" and dmarc.get("policy") and not dmarc.get("enforcing"):
-        c.warn("softfail_no_dmarc", "SPF softfails (~all) and DMARC does not enforce: nothing tells "
-               "receivers to reject spoofed mail")
+    weak_all = {"~": "softfails (~all)", "?": "is neutral (?all)", None: "has no 'all' mechanism"}
+    if spf.get("record") and eall in weak_all and dmarc.get("policy") and not dmarc.get("enforcing"):
+        c.warn("softfail_no_dmarc", f"SPF {weak_all[eall]} and DMARC does not enforce: nothing tells receivers "
+               "to reject spoofed mail")
     if dmarc.get("enforcing") and r.sends_mail and not dkim.get("selectors") and dkim.get("domainkey_node") == "absent":
         c.warn("dmarc_spf_only", "DMARC enforces but no DKIM keys exist: legitimate forwarded mail will fail "
                "DMARC (SPF breaks on forwarding)")

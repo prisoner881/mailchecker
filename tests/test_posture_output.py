@@ -52,7 +52,7 @@ def test_json_document():
     buf = io.StringIO()
     jsonout.write(buf, [sample_report()])
     doc = json.loads(buf.getvalue())
-    assert doc["tool"] == "mailchecker 0.2.16"
+    assert doc["tool"] == "mailchecker 0.2.17"
     d = doc["domains"][0]
     assert d["overall_status"] == "FAIL" and d["checks"]["spf"]["findings"][0]["id"] == "spf.x"
 
@@ -75,3 +75,13 @@ def test_implicit_mx_domain_without_senders_gets_parked_domain_advice():
     c = posture.run(ctx)
     assert status_of(c, "parked_spf") == "INFO" and status_of(c, "parked_dmarc") == "PASS"
     assert status_of(c, "consistent") is None
+
+
+def test_neutral_or_missing_all_without_enforcing_dmarc_warns():
+    for eall in ("?", None):
+        ctx = make_ctx({})
+        ctx.report.mail_profile = "active"
+        ctx.report.sends_mail = True
+        ctx.check("spf").data.update(record="v=spf1 mx ?all", authorizes_senders=True, effective_all=eall)
+        ctx.check("dmarc").data.update(record="v=DMARC1; p=none", policy="none", enforcing=False)
+        assert status_of(posture.run(ctx), "softfail_no_dmarc") == "WARN"
