@@ -334,6 +334,9 @@ async def run(ctx: Ctx) -> CheckResult:
                 c.warn("logo_size", f"Logo is {len(logo_bytes)} bytes; 32 KB is the recommended maximum")
             svg_findings(c, logo_bytes, "logo_", "Logo")
 
+    if vmc_url.lower() == "self":
+        c.info("a_self", "a=self: an early-draft BIMI value meaning no mark certificate (self-asserted logo)")
+        vmc_url = ""
     if not vmc_url:
         c.info("no_vmc", "No mark certificate (a=): several large mailbox providers show logos only with one")
     elif not vmc_url.lower().startswith("https://"):

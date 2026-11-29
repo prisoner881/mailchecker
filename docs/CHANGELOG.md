@@ -7,6 +7,29 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.1 — 2026-11-29
+
+Fixes from the second 100-domain validation run (five more companies per
+NAICS sector).
+
+### Fixed
+- **A DKIM CNAME target containing invalid characters was reported as a
+  domain-takeover risk** ("whose domain is not registered"). One domain's
+  target had a stray `)`; such a name can't be registered by anyone. It is
+  now a WARN naming the invalid characters. When the target with the stray
+  characters removed holds the key, the finding names it as the intended
+  target. The name is also shown without DNS escaping (`)` rather than `\)`).
+- **BIMI `a=self` was a FAIL** ("a= must be an https:// URL"). `self` is an
+  early-draft value meaning "no mark certificate"; it is now reported as such
+  (INFO).
+- **The open zone-transfer test required only an SOA in the answer.** A
+  transfer now counts as allowed only when the answer carries zone records
+  beyond the SOA, so a server answering with just an SOA is not flagged.
+
+### Changed
+- A DKIM key whose base64 has an impossible length is reported as "truncated
+  or corrupted" with the length, not just "not valid base64".
+
 ## 1.0.0 — 2026-11-29
 
 First stable release. No functional changes from 0.2.21.

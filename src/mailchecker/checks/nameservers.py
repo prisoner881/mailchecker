@@ -273,7 +273,11 @@ async def _axfr(ctx: Ctx, c: CheckResult, zone: str, host: str, ip: str) -> None
     resp, _ = await ctx.dns.query_server(ip, zone, "AXFR", tcp=True, timeout=8)
     if resp is None or resp.rcode() != dns.rcode.NOERROR:
         return
-    if any(r.rdtype == dns.rdatatype.SOA for r in resp.answer):
+    # A transfer starts with the SOA and carries the zone's records; an answer
+    # holding only an SOA is not a transfer.
+    has_soa = any(r.rdtype == dns.rdatatype.SOA for r in resp.answer)
+    others = sum(len(r) for r in resp.answer if r.rdtype != dns.rdatatype.SOA)
+    if has_soa and others > 0:
         c.fail("zone_transfer", f"Nameserver {host} allows zone transfer (AXFR) of {zone} to anyone",
                "The whole zone, including internal host names, can be downloaded.")
 

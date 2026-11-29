@@ -312,3 +312,20 @@ def test_inconsistent_answers_for_missing_names_are_recognized():
     c = run(dkim.run(ctx))
     assert status_of(c, "noerror_inconsistent") == "INFO"
     assert c.data["domainkey_node"] == "unreliable" and status_of(c, "none") is None
+
+
+def test_cname_target_with_invalid_characters_is_a_typo_not_a_takeover():
+    zone = {"s2.domainkey.u1.wl200.sendgrid.net": {"TXT": [f"k=rsa; p={P2048}"]}}
+    ctx = make_ctx(zone, cnames={"s2._domainkey.example.com": "s2.domainkey.u1.wl200.sendgrid.net)"},
+                   dkim_selectors=["s2"], dkim_brute=False)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    assert status_of(c, "dangling_cname_takeover") is None
+    f = next(x for x in c.findings if x.id == "dkim.dangling_cname")
+    assert "not a valid host name" in f.message and "')'" in f.message
+    assert "s2.domainkey.u1.wl200.sendgrid.net exists" in f.message
+
+
+def test_truncated_base64_length_is_named():
+    msgs = [m for st, i, m in analyze_key("v=DKIM1; p=" + "A" * 113)["issues"] if i == "bad_base64"]
+    assert msgs and "truncated or corrupted" in msgs[0] and "113 characters" in msgs[0]

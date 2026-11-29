@@ -160,7 +160,11 @@ def analyze_key(record: str) -> dict:
     try:
         der = base64.b64decode(p + "=" * (-len(p) % 4), validate=True)
     except (ValueError, base64.binascii.Error):
-        issues.append(("FAIL", "bad_base64", "p= is not valid base64"))
+        if re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", p) and len(p.rstrip("=")) % 4 == 1:
+            issues.append(("FAIL", "bad_base64", f"p= is truncated or corrupted: {len(p)} characters is not a "
+                           "possible base64 length"))
+        else:
+            issues.append(("FAIL", "bad_base64", "p= is not valid base64"))
         return info
 
     if ktype == "ed25519":
@@ -278,19 +282,29 @@ async def _ct_selectors(ctx: Ctx) -> tuple[list[str], bool]:
     return sels, ok
 
 
+def _unescape(name: str) -> str:
+    """Presentation-format escapes (\\) or \\041) back to characters, for display."""
+    return re.sub(r"\\(\d{3}|.)", lambda m: chr(int(m.group(1))) if m.group(1).isdigit() else m.group(1), name)
+
+
 async def _typo_fix(ctx: Ctx, target: str) -> str:
-    """A likely intended CNAME target when the given one does not exist: the
-    '._domainkey.' / '.domainkey.' mix-up (some services use the form without
-    the underscore). Returns it if it holds a DKIM key, else ""."""
+    """A likely intended CNAME target when the given one does not exist: stray
+    characters that are invalid in host names removed, and the '._domainkey.' /
+    '.domainkey.' mix-up (some services use the form without the underscore).
+    Returns the first candidate that holds a DKIM key, else ""."""
     t = target.rstrip(".")
-    if "._domainkey." in t:
-        alt = t.replace("._domainkey.", ".domainkey.", 1)
-    elif ".domainkey." in t:
-        alt = t.replace(".domainkey.", "._domainkey.", 1)
-    else:
-        return ""
-    ans = await ctx.dns.txt(alt)
-    return alt if any(looks_like_dkim(r) for r in ans.records) else ""
+    cleaned = re.sub(r"[^a-z0-9._-]", "", t.lower())
+    cands = [cleaned] if cleaned != t.lower() else []
+    for base in [cleaned]:
+        if "._domainkey." in base:
+            cands.append(base.replace("._domainkey.", ".domainkey.", 1))
+        elif ".domainkey." in base:
+            cands.append(base.replace(".domainkey.", "._domainkey.", 1))
+    for alt in cands:
+        ans = await ctx.dns.txt(alt)
+        if any(looks_like_dkim(r) for r in ans.records):
+            return alt
+    return ""
 
 
 async def _lookup_selector(ctx: Ctx, selector: str) -> dict:
@@ -442,6 +456,17 @@ async def run(ctx: Ctx) -> CheckResult:
             tenant = tenant or providers.cloud_tenant_from_cname(r["cname"])
 
     for d in dangling:
+        d["cname"] = _unescape(d["cname"])
+        bad_chars = sorted(set(re.sub(r"[a-z0-9._-]", "", d["cname"].lower())))
+        if bad_chars:
+            # Not a valid host name, so nobody can register it: a typo, not a takeover risk.
+            fixed = await _typo_fix(ctx, d["cname"])
+            d["suggested_target"] = fixed or None
+            c.warn("dangling_cname", f"Selector {d['selector']} is a CNAME to '{d['cname']}', which is not a valid "
+                   f"host name (it contains {' '.join(repr(ch) for ch in bad_chars)})"
+                   + (f"; the intended target {fixed} exists and holds the key" if fixed else ""),
+                   "Mail signed with this selector fails DKIM until the CNAME is corrected.")
+            continue
         target_org = org_domain(d["cname"])
         org_ans = await ctx.dns.query(target_org, "NS")
         d["target_registered"] = not org_ans.nxdomain

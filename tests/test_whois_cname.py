@@ -178,3 +178,31 @@ def test_serials_compared_within_each_provider_only():
     c = new_check("nameservers")
     serial_findings(c, single)
     assert status_of(c, "serial_mismatch") == "WARN" and "dnsmadeeasy" in c.findings[0].message
+
+
+def test_zone_transfer_needs_more_than_a_lone_soa():
+    import dns.message
+    import dns.rrset
+
+    from mailchecker.checks.nameservers import _axfr
+    from mailchecker.models import new_check
+
+    def response(with_records):
+        q = dns.message.make_query("example.com", "AXFR")
+        r = dns.message.make_response(q)
+        r.answer.append(dns.rrset.from_text("example.com.", 300, "IN", "SOA",
+                                            "ns1.example.com. h.example.com. 1 7200 900 1209600 3600"))
+        if with_records:
+            r.answer.append(dns.rrset.from_text("www.example.com.", 300, "IN", "A", "192.0.2.1"))
+        return r
+
+    for with_records, expected in ((False, None), (True, "FAIL")):
+        ctx = make_ctx({})
+
+        async def fake(ip, name, rdtype, **kw):
+            return response(with_records), ""
+
+        ctx.dns.query_server = fake
+        c = new_check("nameservers")
+        asyncio.run(_axfr(ctx, c, "example.com", "ns1.example.com", "192.0.2.53"))
+        assert status_of(c, "zone_transfer") == expected

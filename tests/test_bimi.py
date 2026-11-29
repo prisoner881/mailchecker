@@ -153,3 +153,12 @@ def test_logo_timeout_is_error_not_fail(monkeypatch):
     ctx.check("dmarc").data.update(enforcing=True, pct=100)
     c = run(bimi.run(ctx))
     assert status_of(c, "logo_fetch") == "ERROR" and route.call_count == 2  # retried once
+
+
+def test_a_equals_self_means_no_certificate():
+    ctx = make_ctx({"default._bimi.example.com": {"TXT": ["v=BIMI1; l=https://example.com/logo.svg;a=self;"]}},
+                   passive=True)
+    ctx.check("dmarc").data.update(enforcing=True, pct=100)
+    c = run(bimi.run(ctx))
+    assert status_of(c, "vmc_url") is None
+    assert status_of(c, "a_self") == "INFO" and status_of(c, "no_vmc") == "INFO"
