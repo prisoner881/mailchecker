@@ -357,6 +357,17 @@ async def run(ctx: Ctx) -> CheckResult:
             return await _lookup_selector(ctx, sel)
 
     results = await asyncio.gather(*(one(sel) for sel in cands.order))
+    # NXDOMAIN at _domainkey skipped the common list. If a targeted selector
+    # exists anyway, that answer was false (RFC 8020 violation): run the rest.
+    rfc8020_violation = False
+    if node_state == "absent" and any(r["records"] or (r["cname"] and not r["dangling"]) for r in results):
+        rfc8020_violation = True
+        if s.dkim_brute:
+            before = set(cands.order)
+            cands.add(generated_selectors(), "generated")
+            cands.add(common_selectors(), "common")
+            extra = [sel for sel in cands.order if sel not in before]
+            results += await asyncio.gather(*(one(sel) for sel in extra))
 
     keys = []
     dangling = []
@@ -449,12 +460,16 @@ async def run(ctx: Ctx) -> CheckResult:
         for st, i, m in info["issues"]:
             c.add(i, Status(st), f"Selector {k['selector']}: {m}")
 
-    if node_state == "absent" and keys:
+    if rfc8020_violation and keys:
+        node_state = "noncompliant"
         c.warn("rfc8020", f"{base} answers NXDOMAIN although keys exist below it; the nameservers violate "
                "RFC 8020 and some resolvers will treat every selector as missing")
 
     sends = ctx.report.sends_mail
-    no_mail = sends is False and ctx.report.mail_profile in ("null_mx", "no_mail")
+    # No DKIM needed when the domain sends no mail: no MX/null MX, or an SPF
+    # record that authorizes nobody (v=spf1 -all) on a receive-only domain.
+    spf_no_senders = bool(spf.get("record")) and spf.get("authorizes_senders") is False
+    no_mail = (sends is False and ctx.report.mail_profile in ("null_mx", "no_mail")) or spf_no_senders
     wildcard_revoked = any(analyze_key(r)["revoked"] for r in wildcard_records)
     if wildcard_revoked:
         c.info("wildcard_revoked", f"Wildcard key at *.{base} is revoked (empty p=): every selector not "

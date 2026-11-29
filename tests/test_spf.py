@@ -126,3 +126,10 @@ def test_macro_location_is_reported():
     recs["example.com"] = "v=spf1 include:%{ir}.%{d}.spf.test -all"
     c = run(spf.run(make_ctx(spf_zone(recs))))
     assert "the domain's own record" in next(f for f in c.findings if f.id == "spf.macros").message
+
+
+def test_private_ranges_reported_once_per_record():
+    recs = {"example.com": "v=spf1 ip4:10.0.0.1 ip4:172.16.0.0/16 ip4:192.168.1.1 -all"}
+    c = run(spf.run(make_ctx(spf_zone(recs))))
+    hits = [f for f in c.findings if f.id == "spf.private_range"]
+    assert len(hits) == 1 and hits[0].message.startswith("3 private/reserved")

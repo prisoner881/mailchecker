@@ -192,3 +192,32 @@ def test_random_selector_service_gets_a_coverage_note():
     c = run(dkim.run(ctx))
     f = next(x for x in c.findings if x.id == "dkim.random_selectors")
     assert f.status.value == "INFO" and "Amazon SES" in f.message
+
+
+def test_receive_only_domain_with_spf_dash_all_needs_no_dkim():
+    ctx = make_ctx({"example.com": {"MX": ["10 mx.example.com"]}})
+    ctx.report.sends_mail = False
+    ctx.report.mail_profile = "active"
+    ctx.check("spf").data.update(record="v=spf1 -all", authorizes_senders=False)
+    c = run(dkim.run(ctx))
+    assert status_of(c, "none_needed") == "PASS" and status_of(c, "none") is None
+
+
+def test_false_nxdomain_at_domainkey_triggers_the_full_list():
+    class Rfc8020Violator(type(make_ctx({}).dns.backend)):
+        async def resolve(self, name, rdtype):
+            from mailchecker.dns import NXDOMAIN, Answer
+
+            if name.rstrip(".") == "_domainkey.example.com":
+                return Answer(name, rdtype, NXDOMAIN)  # wrong: names exist below it
+            return await super().resolve(name, rdtype)
+
+    zone = {"s1._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}"]},
+            "default._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}"]}}
+    ctx = make_ctx(zone)
+    ctx.dns.backend = Rfc8020Violator(zone)
+    ctx.report.sends_mail = True
+    ctx.check("spf").data["sending_service_keys"] = ["sendgrid"]
+    c = run(dkim.run(ctx))
+    assert {s["selector"] for s in c.data["selectors"]} == {"s1", "default"}  # default comes from the common list
+    assert c.data["domainkey_node"] == "noncompliant" and status_of(c, "rfc8020") == "WARN"

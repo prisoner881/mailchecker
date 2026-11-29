@@ -104,7 +104,8 @@ class SpfEvaluator:
         # domain's own record: third-party (often shared) relays.
         self.relay_ips: dict[str, str] = {}
         self.ipv4_addresses = 0
-        self.macro_records: list[str] = []  # domains whose SPF record uses macros
+        self.macro_records: list[str] = []
+        self.private: dict[str, list[str]] = {}  # where -> private/reserved ranges named there  # domains whose SPF record uses macros
         self._seen_findings: set[tuple[str, str]] = set()
 
     def note(self, status: Status, id: str, message: str, detail: str = "") -> None:
@@ -274,7 +275,7 @@ class SpfEvaluator:
             self.note(Status.WARN, "broad_range",
                       f"'{t.raw}'{where} authorizes a very large range ({net.num_addresses:,} addresses)")
         if not net.is_global and not net.is_unspecified:
-            self.note(Status.INFO, "private_range", f"'{t.raw}'{where} is a private/reserved range; it has no effect")
+            self.private.setdefault(where, []).append(t.value)
         if own and net.version == 4 and net.prefixlen >= 29 and net.is_global:
             self.own_ips.update(str(ip) for ip in (net.hosts() if net.prefixlen < 31 else net))
         if own and net.version == 6 and net.prefixlen == 128 and net.is_global:
@@ -384,6 +385,9 @@ async def run(ctx: Ctx) -> CheckResult:
 
     for status, id, msg, detail in ev.findings:
         c.add(id, status, msg, detail)
+    for where, ranges in ev.private.items():
+        c.info("private_range", f"{len(ranges)} private/reserved address range(s){where or ' in the record'} have "
+               "no effect on the public internet: " + ", ".join(ranges[:6]) + (" …" if len(ranges) > 6 else ""))
 
     if ev.lookups > MAX_LOOKUPS:
         c.fail("lookup_limit", f"{ev.lookups} DNS lookups across the SPF tree; the limit is {MAX_LOOKUPS} "
