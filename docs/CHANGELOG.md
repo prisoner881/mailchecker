@@ -5,6 +5,30 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.2 — 2026-11-29
+
+### Changed
+- **Sender Score on inbound-only MX addresses is INFO, not WARN.** A
+  sending-reputation score mostly reflects volume on an address that only
+  receives mail. Scores under 70 still warn for addresses the domain's mail
+  is sent from: its SPF addresses and third-party relays, or an MX address
+  that SPF also names. `reputation_scores` entries gain `sends_mail`.
+- The SPF macro note names the records that use macros (the domain's own,
+  or the included records). It no longer says "Record uses macros" when only
+  an include does. New `macro_records` in SPF data.
+
+### Fixed
+- **Transient DNS failures produced wrong results in larger runs.** Seen with
+  DNS-over-HTTPS and 11 domains in parallel: a lookup timeout was cached for
+  the whole run, so one failure gave several domains the same temperror.
+  - Failed lookups are now retried twice, spaced out, and never cached.
+  - DoH runs at most 24 lookups at once.
+  - Results across repeated runs are now identical.
+- **A failed lookup reported as a missing record.** A nameserver whose
+  address lookup failed was a FAIL ("does not resolve"). A domain with no MX
+  whose address lookups failed was reported as unable to receive mail. Both
+  are now ERRORs.
+
 ## 0.2.1 — 2026-11-29
 
 ### Fixed

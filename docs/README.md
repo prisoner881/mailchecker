@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.2.1** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.1`. `mailchecker --version` prints that line too.
+Current version: **0.2.2** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.2`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -75,7 +75,7 @@ Input files may be CSV (the first column is used, and a `Domain` or `Domain Name
 | **TLS-RPT** | One valid `_smtp._tls` record with `mailto:`/`https:` destinations. Warns when MTA-STS is published without it. |
 | **BIMI** | One valid `default._bimi` record. DMARC enforcement prerequisite (`quarantine`/`reject`, `pct=100`, `sp` not `none`). The logo is fetched and validated against the official SVG Tiny Portable/Secure RELAX NG schema; failures are explained in plain terms (missing `baseProfile`, no `<title>`, script, external references, root `x`/`y`, animation). The mark certificate is fetched and checked for expiry, BIMI key usage and domain coverage. Its chain is validated, signature by signature, to a recognized root (see [BIMI trust](#bimi-trust)). Its type is reported (VMC or CMC, from the mark type). The logo embedded in the certificate is extracted, validated, and compared with the `l=` logo. |
 | **SMTP** | Each MX host (up to 5) on port 25: connection, greeting code and delay, greeting name against reverse DNS, EHLO, STARTTLS offered, TLS version, certificate validity/hostname/expiry, plaintext AUTH offered before TLS, VRFY answering (mailbox enumeration). Optional open-relay probe. |
-| **Blocklists** | MX addresses and the domain's own SPF addresses on 37 IP blocklists and reputation services. The domain itself on 5 domain blocklists. Each listing names the list and its lookup/delisting page. Sender Score reputation is reported as a score (under 70 warns). |
+| **Blocklists** | MX addresses and the domain's own SPF addresses on 37 IP blocklists and reputation services. The domain itself on 5 domain blocklists. Each listing names the list and its lookup/delisting page. Sender Score reputation is reported as a score. Under 70 warns for addresses that send the domain's mail; for inbound-only MX addresses it is INFO, because a sending score there mostly reflects low volume. |
 | **Posture** | Cross-checks: a non-mail domain without `v=spf1 -all` or DMARC `p=reject`; softfail SPF with a non-enforcing DMARC; DMARC enforcing with no DKIM keys (forwarded mail will fail); a sending domain without DMARC; MTA-STS in enforce mode while an MX host's TLS would fail it. |
 
 ### DKIM selector discovery
@@ -194,7 +194,7 @@ Settings come from the command line, environment variables, or a `.env` file in 
 
 ## Data sources
 
-* **DNS**: your system resolver, the resolvers you name, or a DNS-over-HTTPS JSON endpoint (default `https://dns.google/resolve` when `--dns doh` is used).
+* **DNS**: your system resolver, the resolvers you name, or a DNS-over-HTTPS JSON endpoint (default `https://dns.google/resolve` when `--dns doh` is used). A lookup that times out or fails is retried twice (0.5 s and 1.5 s later), and failures are never cached, so one bad moment doesn't spread to other checks or domains. Over DNS-over-HTTPS, at most 24 lookups run at once, since those services rate-limit bursts. A lookup that still fails is reported as `ERROR`, never as a missing record.
 * **RDAP** via the `rdap.org` bootstrap service: domain registration data and the network owner of MX addresses.
 * **WHOIS** (port 43), when a registry has no RDAP: the registry's server is found through IANA's WHOIS service, and the registrar's server is asked when the registry gives no expiry date. Queries to one server are spaced a second apart. `--no-whois` turns this off. Many networks block port 43; the report then says no registration data could be found.
 * **BIMI Group** resources, bundled: the SVG Tiny Portable/Secure schema (converted from its published compact form to `src/mailchecker/data/svg_tiny_ps.rng`) and the Mark Verifying Authority root certificates. Provenance is recorded in `src/mailchecker/data/SOURCES.txt`.

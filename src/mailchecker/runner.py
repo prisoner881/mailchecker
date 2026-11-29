@@ -23,7 +23,9 @@ def build_run(settings: Settings, http: Http) -> RunState:
             return DohBackend(http, settings.doh_url, timeout=settings.dns_timeout + 3)
         return SystemBackend(servers or None, timeout=settings.dns_timeout)
 
-    main = DNS(backend(settings.resolvers), timeout=settings.dns_timeout)
+    # DoH services rate-limit bursts; a smaller window avoids timeouts.
+    main = DNS(backend(settings.resolvers), concurrency=24 if settings.dns_mode == "doh" else 64,
+               timeout=settings.dns_timeout)
     if settings.dnsbl_resolvers:
         bl = DNS(SystemBackend(settings.dnsbl_resolvers, timeout=settings.dns_timeout), timeout=settings.dns_timeout)
     else:

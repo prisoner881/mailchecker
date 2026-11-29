@@ -50,3 +50,29 @@ def test_forward_confirmed_reverse_dns():
             "8.8.8.8.in-addr.arpa": {"PTR": ["mx.example.com"]}}
     c = run(mx.run(make_ctx(zone)))
     assert status_of(c, "rdns") == "PASS"
+
+
+def test_lookup_failures_are_errors_not_absence():
+    from mailchecker.checks import nameservers
+
+    # MX answers NOERROR with no data, but the address lookups time out.
+    zone = {"example.com": {"MX": []}}
+    ctx = make_ctx(zone)
+
+    class Partial(type(ctx.dns.backend)):
+        async def resolve(self, name, rdtype):
+            from mailchecker.dns import TIMEOUT, Answer
+
+            if rdtype in ("A", "AAAA"):
+                return Answer(name, rdtype, TIMEOUT)
+            return await super().resolve(name, rdtype)
+
+    ctx.dns.backend = Partial(zone)
+    c = run(mx.run(ctx))
+    assert status_of(c, "lookup_failed") == "ERROR" and ctx.report.mail_profile != "no_mail"
+
+    nzone = {"example.com": {"NS": ["ns1.example.com"], "SOA": ["ns1.example.com h.example.com 1 7200 900 1209600 3600"]}}
+    ctx = make_ctx(nzone)
+    ctx.dns.backend = Partial(nzone)
+    c = run(nameservers.run(ctx))
+    assert status_of(c, "ns_lookup") == "ERROR" and status_of(c, "ns_no_address") is None

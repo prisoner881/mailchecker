@@ -69,6 +69,7 @@ def make_ctx(zone=None, domain="example.com", cnames=None, fail=(), **kw) -> Ctx
     s = settings(**kw)
     backend = FakeBackend(zone, cnames, fail)
     dns_ = DNS(backend)
+    dns_.retry_delays = (0, 0)
     run = RunState(settings=s, dns=dns_, dnsbl_dns=dns_, http=Http())
     rep = DomainReport(domain=domain, evaluated_utc=dt.datetime.now(dt.timezone.utc).isoformat())
     return Ctx(run, domain, rep)

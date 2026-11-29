@@ -68,3 +68,51 @@ def test_system_backend_rcodes_txt_join_and_cname():
 def test_reverse_ip():
     assert reverse_ip("192.0.2.1") == "1.2.0.192"
     assert reverse_ip("2001:db8::1").endswith("8.b.d.0.1.0.0.2")
+
+
+def test_failures_are_retried_and_never_cached():
+    from helpers import FakeBackend
+
+    from mailchecker.dns import SERVFAIL, Answer
+
+    class Flaky(FakeBackend):
+        calls = 0
+
+        async def resolve(self, name, rdtype):
+            Flaky.calls += 1
+            if Flaky.calls <= 4:
+                return Answer(name, rdtype, SERVFAIL)
+            return await super().resolve(name, rdtype)
+
+    async def go():
+        d = DNS(Flaky({"x.test": {"A": ["192.0.2.1"]}}))
+        d.retry_delays = (0, 0)
+        first = await d.query("x.test", "A")  # 3 attempts, all fail
+        second = await d.query("x.test", "A")  # not served from cache: asks again and succeeds
+        third = await d.query("x.test", "A")  # success is cached
+        return first, second, third, Flaky.calls
+
+    first, second, third, calls = asyncio.run(go())
+    assert first.failed and second.records == ["192.0.2.1"] and third.records == ["192.0.2.1"]
+    assert calls == 5
+
+
+def test_refused_is_not_retried():
+    from helpers import FakeBackend
+
+    from mailchecker.dns import REFUSED, Answer
+
+    class Refuser(FakeBackend):
+        calls = 0
+
+        async def resolve(self, name, rdtype):
+            Refuser.calls += 1
+            return Answer(name, rdtype, REFUSED)
+
+    async def go():
+        d = DNS(Refuser({}))
+        d.retry_delays = (0, 0)
+        await d.query("x.test", "A")
+        return Refuser.calls
+
+    assert asyncio.run(go()) == 1

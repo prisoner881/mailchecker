@@ -238,6 +238,10 @@ class DohBackend(DnsBackend):
 class DNS:
     """Caching, concurrency-limited front end over one backend."""
 
+    # Waits before retrying a lookup that timed out or failed (SERVFAIL, transport
+    # error). REFUSED and other definite answers are not retried.
+    retry_delays: tuple[float, ...] = (0.5, 1.5)
+
     def __init__(self, backend: DnsBackend, concurrency: int = 64, timeout: float = 5.0):
         self.backend = backend
         self.timeout = timeout
@@ -264,19 +268,23 @@ class DNS:
         if fut is None:
             fut = asyncio.ensure_future(self._do(key[0], key[1]))
             self._cache[key] = fut
-        return await asyncio.shield(fut)
+        ans = await asyncio.shield(fut)
+        if ans.failed and self._cache.get(key) is fut:
+            del self._cache[key]  # never keep a failure: the next asker tries again
+        return ans
 
-    async def _do(self, name: str, rdtype: str) -> Answer:
+    async def _once(self, name: str, rdtype: str) -> Answer:
         async with self._sem:
             self.queries += 1
-            ans = await self.backend.resolve(name, rdtype)
-        # One retry on a transient failure.
-        if ans.rcode in (TIMEOUT, SERVFAIL, ERROR):
-            async with self._sem:
-                self.queries += 1
-                ans2 = await self.backend.resolve(name, rdtype)
-            if not ans2.failed:
-                return ans2
+            return await self.backend.resolve(name, rdtype)
+
+    async def _do(self, name: str, rdtype: str) -> Answer:
+        ans = await self._once(name, rdtype)
+        for delay in self.retry_delays:
+            if ans.rcode not in (TIMEOUT, SERVFAIL, ERROR):
+                break
+            await asyncio.sleep(delay)
+            ans = await self._once(name, rdtype)
         return ans
 
     # Convenience wrappers -------------------------------------------------

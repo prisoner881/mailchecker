@@ -104,7 +104,7 @@ class SpfEvaluator:
         # domain's own record: third-party (often shared) relays.
         self.relay_ips: dict[str, str] = {}
         self.ipv4_addresses = 0
-        self.macros = False
+        self.macro_records: list[str] = []  # domains whose SPF record uses macros
         self._seen_findings: set[tuple[str, str]] = set()
 
     def note(self, status: Status, id: str, message: str, detail: str = "") -> None:
@@ -196,7 +196,7 @@ class SpfEvaluator:
                     continue
                 target = t.value.lower().rstrip(".")
                 if "%" in target:
-                    self.macros = True
+                    self._macro(node.domain)
                     self.note(Status.INFO, "macro", f"include:{target} uses macros; not expanded", "")
                     continue
                 if target in seen_includes:
@@ -218,7 +218,7 @@ class SpfEvaluator:
                           "ignored by some receivers (RFC 7208 5.5)")
             elif t.name == "exists":
                 if "%" in t.value:
-                    self.macros = True
+                    self._macro(node.domain)
                 else:
                     ans = await self.dns.query(t.value, "A")
                     if ans.void:
@@ -238,6 +238,14 @@ class SpfEvaluator:
                 self.note(Status.FAIL, "loop", f"SPF redirect loop: {' -> '.join(path + (target,))} (permerror)")
                 continue
             node.children.append(await self.evaluate(target, "redirect", path))
+
+    @property
+    def macros(self) -> bool:
+        return bool(self.macro_records)
+
+    def _macro(self, domain: str) -> None:
+        if domain not in self.macro_records:
+            self.macro_records.append(domain)
 
     def _service(self, target: str) -> None:
         p = providers.from_spf_target(target)
@@ -283,7 +291,7 @@ class SpfEvaluator:
             self.note(Status.FAIL, "syntax", f"Invalid prefix length in '{t.raw}'{where} (permerror)")
             return
         if "%" in dom:
-            self.macros = True
+            self._macro(node.domain)
             return
         if t.name == "a":
             ips, answers = await self.dns.addresses(dom)
@@ -403,7 +411,14 @@ async def run(ctx: Ctx) -> CheckResult:
     if not any(f.status in (Status.FAIL, Status.ERROR) for f in c.findings):
         c.ok("valid", "SPF record is valid")
     if ev.macros:
-        c.info("macros", "Record uses macros; those parts cannot be evaluated without a message")
+        others = [d for d in ev.macro_records if d != ctx.domain]
+        where = []
+        if ctx.domain in ev.macro_records:
+            where.append("the domain's own record")
+        if others:
+            where.append("included record" + ("s " if len(others) > 1 else " ") + ", ".join(others))
+        c.info("macros", f"Macros in {' and '.join(where)}; those parts can only be evaluated against a real "
+               "message, so the lookup count may be higher than shown")
         c.confidence = "medium"
 
     c.data.update(
@@ -416,6 +431,7 @@ async def run(ctx: Ctx) -> CheckResult:
         sending_service_keys=sorted(ev.services),
         authorizes_senders=authorizes_senders(tree),
         ipv4_addresses_authorized=ev.ipv4_addresses,
+        macro_records=ev.macro_records,
         own_ips=sorted(ev.own_ips),
         relay_ips=[{"ip": ip, "host": h} for ip, h in sorted(ev.relay_ips.items()) if ip not in ev.own_ips],
         tree=tree.to_dict(),

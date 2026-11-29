@@ -83,9 +83,11 @@ async def run(ctx: Ctx) -> CheckResult:
 
     resolved = await asyncio.gather(*(ctx.dns.addresses(h) for h in hosts))
     ns_ips: dict[str, list[str]] = {}
-    for h, (ips, _) in zip(hosts, resolved):
+    for h, (ips, answers) in zip(hosts, resolved):
         ns_ips[h] = ips
-        if not ips:
+        if not ips and any(a.failed for a in answers):
+            c.error("ns_lookup", f"Could not resolve nameserver {h} (lookup failed)")
+        elif not ips:
             c.fail("ns_no_address", f"Nameserver {h} does not resolve to an address")
         for ip in ips:
             if not is_public_ip(ip):

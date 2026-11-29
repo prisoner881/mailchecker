@@ -53,6 +53,7 @@ def test_sender_score_and_ipv6_only_zone(monkeypatch):
     zone = {"1.1.1.1.score.test": {"A": ["127.0.4.42"]}, "8.8.8.8.score.test": {"A": ["127.0.4.95"]}}
     ctx = make_ctx(zone, blocklists=True)
     ctx.check("mx").data["ips"] = ["1.1.1.1", "8.8.8.8"]
+    ctx.check("spf").data["own_ips"] = ["1.1.1.1"]  # the MX address also sends
     c = run(blocklists.run(ctx))
     scores = {s["ip"]: s["score"] for s in c.data["reputation_scores"]}
     assert scores == {"1.1.1.1": 42, "8.8.8.8": 95}
@@ -114,7 +115,7 @@ def test_failed_lookups_are_retried_without_the_cache(monkeypatch):
         async def resolve(self, name, rdtype):
             if name.startswith("1.1.1.1.bl.slow.test"):
                 Flaky.calls += 1
-                if Flaky.calls <= 3:  # the DNS layer's own retry, then ours
+                if Flaky.calls <= 5:  # outlasts the DNS layer's own retries; ours recovers
                     return Answer(name, rdtype, SERVFAIL)
             return await super().resolve(name, rdtype)
 
@@ -127,3 +128,18 @@ def test_failed_lookups_are_retried_without_the_cache(monkeypatch):
     c = run(blocklists.run(ctx))
     assert status_of(c, "listed_slow") == "FAIL"
     assert status_of(c, "lookup_errors") is None
+
+
+def test_low_score_on_inbound_only_mx_is_info(monkeypatch):
+    zones = (Zone("score", "Score (reputation)", "score.test", "ip", score=True, refused=("127.255.255.255",),
+                  test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    ctx = make_ctx({"1.1.1.1.score.test": {"A": ["127.0.4.53"]}, "2.2.2.2.score.test": {"A": ["127.0.4.40"]}},
+                   blocklists=True)
+    ctx.check("mx").data["ips"] = ["1.1.1.1"]
+    ctx.check("spf").data["relay_ips"] = [{"ip": "2.2.2.2", "host": "relay.provider.test"}]
+    c = run(blocklists.run(ctx))
+    by_ip = {f.message.split()[2].rstrip(":"): f for f in c.findings if f.id == "blocklists.score_score"}
+    assert by_ip["1.1.1.1"].status.value == "INFO" and "inbound-only" in by_ip["1.1.1.1"].message
+    assert by_ip["2.2.2.2"].status.value == "WARN"  # a relay that sends the domain's mail
+    assert {s["ip"]: s["sends_mail"] for s in c.data["reputation_scores"]} == {"1.1.1.1": False, "2.2.2.2": True}

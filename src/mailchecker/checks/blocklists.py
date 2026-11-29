@@ -271,6 +271,9 @@ async def run(ctx: Ctx) -> CheckResult:
         if is_public_ip(r["ip"]) and r["ip"] not in [i for i, _ in ips] and len(relays) < 8:
             relays[r["ip"]] = r["host"]
     ips += [(ip, "relay") for ip in relays]
+    # Addresses the domain's mail is sent from (its SPF names them). An MX
+    # address counts only if SPF also names it.
+    sending = set(spf.get("own_ips") or []) | set(relays)
     domains = [ctx.domain]
     if org_domain(ctx.domain) != ctx.domain:
         domains.append(org_domain(ctx.domain))
@@ -335,12 +338,21 @@ async def run(ctx: Ctx) -> CheckResult:
         elif state == "score":
             val = score_value(codes)
             if val is not None:
-                scores.append({"zone": z.name, "ip": target, "role": role, "score": val})
-                if val < 70:
-                    c.warn(f"score_{z.key}", f"{role} address {target} has a poor {z.name.split(' (')[0]} of "
-                           f"{val}/100", "Scores under 70 are commonly filtered; 80+ is considered good.")
+                label = z.name.split(" (")[0]
+                sends = target in sending
+                scores.append({"zone": z.name, "ip": target, "role": role, "score": val, "sends_mail": sends})
+                who = f"{role} address {target}" if role != "relay" else f"Third-party relay {target}"
+                if val >= 70:
+                    c.info(f"score_{z.key}", f"{who}: {label} {val}/100")
+                elif sends:
+                    c.warn(f"score_{z.key}", f"{who} has a poor {label} of {val}/100",
+                           "Scores under 70 are commonly filtered; 80+ is considered good.")
                 else:
-                    c.info(f"score_{z.key}", f"{role} address {target}: {z.name.split(' (')[0]} {val}/100")
+                    # A sending-reputation score on an inbound-only address
+                    # mostly reflects how little mail it sends.
+                    c.info(f"score_{z.key}", f"{who}: {label} {val}/100 (inbound-only address)",
+                           "This address only receives mail for the domain, so a low sending-reputation "
+                           "score mostly reflects low sending volume, not abuse.")
         elif state == "refused":
             refused.append(z.name)
         elif state == "error":

@@ -114,3 +114,15 @@ def test_a_terms_outside_the_domain_are_third_party_relays():
     assert c.data["own_ips"] == ["8.8.4.4"]
     assert {r["ip"]: r["host"] for r in c.data["relay_ips"]} == {"1.1.1.1": "relay.provider.test",
                                                                 "9.9.9.9": "mx.provider.test"}
+
+
+def test_macro_location_is_reported():
+    recs = {"example.com": "v=spf1 include:_spf.vendor.test -all",
+            "_spf.vendor.test": "v=spf1 exists:%{i}._spf.vendor.test -all"}
+    c = run(spf.run(make_ctx(spf_zone(recs))))
+    f = next(f for f in c.findings if f.id == "spf.macros")
+    assert "included record _spf.vendor.test" in f.message and "own record" not in f.message
+    assert c.data["macro_records"] == ["_spf.vendor.test"]
+    recs["example.com"] = "v=spf1 include:%{ir}.%{d}.spf.test -all"
+    c = run(spf.run(make_ctx(spf_zone(recs))))
+    assert "the domain's own record" in next(f for f in c.findings if f.id == "spf.macros").message

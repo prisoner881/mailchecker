@@ -69,7 +69,13 @@ async def run(ctx: Ctx) -> CheckResult:
             return c
 
     if not records:
-        a_ips, _ = await ctx.dns.addresses(ctx.domain)
+        a_ips, a_answers = await ctx.dns.addresses(ctx.domain)
+        if not a_ips and any(a.failed for a in a_answers):
+            c.error("lookup_failed", "No MX record, and the address lookup for the domain failed; whether it "
+                    "can receive mail is unknown")
+            c.confidence = "low"
+            c.data.update(hosts=[], ips=[])
+            return c
         if a_ips:
             report.mail_profile = "implicit_mx"
             c.warn("implicit_mx", "No MX record, but the domain has an address record: senders will deliver "
