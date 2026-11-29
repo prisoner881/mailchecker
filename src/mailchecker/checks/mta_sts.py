@@ -107,9 +107,15 @@ async def run(ctx: Ctx) -> CheckResult:
     url = f"https://mta-sts.{ctx.domain}/.well-known/mta-sts.txt"
     c.data["policy_url"] = url
     try:
-        r = await ctx.http.client.get(url, timeout=15)
+        from ..http import get_with_retry
+
+        r = await get_with_retry(ctx.http, url, timeout=15)
     except httpx.ProxyError as e:
         c.error("policy_fetch", "Policy could not be fetched through the local HTTPS proxy", str(e)[:200])
+        return c
+    except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadError) as e:
+        c.error("policy_fetch", f"Policy could not be checked from here ({type(e).__name__}, after a retry); "
+                "the host may be slow or blocking automated clients", str(e)[:200])
         return c
     except httpx.ConnectError as e:
         msg = str(e)

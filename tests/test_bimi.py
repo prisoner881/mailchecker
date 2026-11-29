@@ -138,3 +138,18 @@ def test_real_published_vmc_chains_to_bundled_root():
     anchor, problems = validate_chain(certs, trusted_roots(""), now=dt.datetime(2026, 11, 28, tzinfo=dt.timezone.utc))
     assert anchor and "Verified Mark Root" in anchor and problems == []
     assert embedded_logo(certs[0]).lstrip().startswith(b"<")
+
+
+@respx.mock
+def test_logo_timeout_is_error_not_fail(monkeypatch):
+    import asyncio as _a
+
+    async def no_sleep(*a, **k):
+        return None
+
+    monkeypatch.setattr(_a, "sleep", no_sleep)
+    route = respx.get("https://example.com/logo.svg").mock(side_effect=httpx.ReadTimeout("slow"))
+    ctx = make_ctx({"default._bimi.example.com": {"TXT": ["v=BIMI1; l=https://example.com/logo.svg"]}})
+    ctx.check("dmarc").data.update(enforcing=True, pct=100)
+    c = run(bimi.run(ctx))
+    assert status_of(c, "logo_fetch") == "ERROR" and route.call_count == 2  # retried once

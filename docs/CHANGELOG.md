@@ -5,6 +5,18 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.10 — 2026-11-29
+
+Fix from testing domains in NAICS sector 42 (wholesale trade).
+
+### Fixed
+- **A timed-out HTTPS fetch was a FAIL against the domain.** MTA-STS policy,
+  BIMI logo and mark-certificate fetches that time out or lose their
+  connection are now retried once, then reported as ERROR ("could not be
+  checked from here"). The cause may be on the checking side, or the server
+  may be blocking automated clients. HTTP error statuses, refused
+  connections and certificate problems remain FAILs.
+
 ## 0.2.9 — 2026-11-29
 
 Improvements from testing domains in NAICS sectors 31–33 (manufacturing).

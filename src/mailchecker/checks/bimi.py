@@ -269,11 +269,17 @@ def vmc_issues(pem: bytes, domain: str, roots: tuple) -> tuple[dict, list[tuple[
 
 
 async def _fetch(ctx: Ctx, url: str):
+    """Returns (response, error, transient): transient errors (timeouts, dropped
+    connections) say nothing definite about the remote site."""
+    from ..http import TRANSIENT, get_with_retry
+
     try:
-        r = await ctx.http.client.get(url, timeout=15, follow_redirects=True)
-        return r, ""
+        r = await get_with_retry(ctx.http, url, timeout=15, follow_redirects=True)
+        return r, "", False
+    except TRANSIENT as e:
+        return None, f"{type(e).__name__}: {e}"[:200], True
     except httpx.HTTPError as e:
-        return None, f"{type(e).__name__}: {e}"[:200]
+        return None, f"{type(e).__name__}: {e}"[:200], False
 
 
 async def run(ctx: Ctx) -> CheckResult:
@@ -311,8 +317,11 @@ async def run(ctx: Ctx) -> CheckResult:
     if logo_url and not logo_url.lower().startswith("https://"):
         c.fail("logo_url", "l= must be an https:// URL")
     elif logo_url and not ctx.settings.passive:
-        r, err = await _fetch(ctx, logo_url)
-        if r is None:
+        r, err, transient = await _fetch(ctx, logo_url)
+        if r is None and transient:
+            c.error("logo_fetch", "Logo could not be checked from here (timeout or dropped connection); the "
+                    "server may be slow or blocking automated clients", err)
+        elif r is None:
             c.fail("logo_fetch", "Logo could not be fetched", err)
         elif r.status_code != 200:
             c.fail("logo_fetch", f"Logo URL returned HTTP {r.status_code}")
@@ -330,8 +339,11 @@ async def run(ctx: Ctx) -> CheckResult:
     elif not vmc_url.lower().startswith("https://"):
         c.fail("vmc_url", "a= must be an https:// URL")
     elif not ctx.settings.passive:
-        r, err = await _fetch(ctx, vmc_url)
-        if r is None or r.status_code != 200:
+        r, err, transient = await _fetch(ctx, vmc_url)
+        if r is None and transient:
+            c.error("vmc_fetch", "Mark certificate could not be checked from here (timeout or dropped "
+                    "connection)", err)
+        elif r is None or r.status_code != 200:
             c.fail("vmc_fetch", "Mark certificate could not be fetched", err or f"HTTP {r.status_code}")
         else:
             try:

@@ -85,3 +85,16 @@ def test_certificate_failure_reason_is_in_the_message():
     c = run(mta_sts.run(ctx_with()))
     f = next(x for x in c.findings if x.id == "mta_sts.policy_cert")
     assert f.status.value == "FAIL" and "(certificate has expired)" in f.message
+
+
+@respx.mock
+def test_policy_timeout_is_error_not_fail(monkeypatch):
+    import asyncio as _a
+
+    async def no_sleep(*a, **k):
+        return None
+
+    monkeypatch.setattr(_a, "sleep", no_sleep)
+    respx.get(URL).mock(side_effect=httpx.ConnectTimeout("slow"))
+    c = run(mta_sts.run(ctx_with()))
+    assert status_of(c, "policy_fetch") == "ERROR"

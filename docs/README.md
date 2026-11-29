@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.2.9** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.9`. `mailchecker --version` prints that line too.
+Current version: **0.2.10** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.10`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -153,7 +153,7 @@ Each check has a confidence (`high`, `medium`, `low`) saying how sure the result
 | Traffic | Used for | When blocked |
 |---|---|---|
 | DNS (port 53, UDP/TCP) | Everything. Direct queries to the domain's nameservers for the nameserver tests. | Use `--dns doh`. Lookups then go over HTTPS, and the direct nameserver tests are skipped. |
-| HTTPS (443) | MTA-STS policy, BIMI logo and certificate, RDAP, optional Certificate Transparency search, DNS-over-HTTPS. | The affected checks report `ERROR`. |
+| HTTPS (443) | MTA-STS policy, BIMI logo and certificate, RDAP, optional Certificate Transparency search, DNS-over-HTTPS. | The affected checks report `ERROR`. A fetch that times out or loses its connection is retried once. If it still fails, it is an `ERROR` ("could not be checked from here"), since the cause may be on the checking side or the server may block automated clients. An HTTP error status, a refused connection or a certificate problem is a `FAIL`. |
 | SMTP (port 25, outbound) | SMTP and open-relay tests. | Many networks block outbound port 25. Once per run, the tool also tries port 25 on a test host (a large mailbox provider's MX host, over IPv4; `--smtp-canary` changes it). The MX hosts are always probed. When none of them answers and the test host doesn't either, the SMTP check reports `ERROR` (port 25 is probably blocked here) instead of blaming the domain's servers. Run the tool from a host that can reach port 25 for these tests. |
 
 **What touches the domain's own servers:** direct nameserver queries (including one AXFR attempt and one recursion test per nameserver), SMTP connections to the MX hosts, and HTTPS fetches of the MTA-STS policy and BIMI assets. `--passive` turns all of these off. Lookups through your resolver, RDAP and blocklist queries still happen. `--no-smtp` turns off only the SMTP connections.

@@ -35,3 +35,19 @@ def peer_certificate(response: httpx.Response) -> dict | None:
         return sslobj.getpeercert() if sslobj is not None else None
     except Exception:  # noqa: BLE001
         return None
+
+
+TRANSIENT = (httpx.TimeoutException, httpx.ProxyError, httpx.RemoteProtocolError, httpx.ReadError)
+
+
+async def get_with_retry(http: "Http", url: str, **kw) -> httpx.Response:
+    """GET, retried once after a timeout or a dropped connection. Raises the
+    last error; callers treat TRANSIENT errors as "could not check", not as
+    a fault of the remote site."""
+    import asyncio
+
+    try:
+        return await http.client.get(url, **kw)
+    except TRANSIENT:
+        await asyncio.sleep(1.0)
+        return await http.client.get(url, **kw)
