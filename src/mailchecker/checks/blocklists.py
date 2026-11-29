@@ -275,6 +275,9 @@ async def run(ctx: Ctx) -> CheckResult:
     # Addresses the domain's mail is sent from (its SPF names them). An MX
     # address counts only if SPF also names it.
     sending = set(spf.get("own_ips") or []) | set(relays)
+    # Only an evaluated SPF record shows which addresses send; without one,
+    # any address might, so nothing is treated as inbound-only.
+    spf_known = "own_ips" in spf
     domains = [ctx.domain]
     if org_domain(ctx.domain) != ctx.domain:
         domains.append(org_domain(ctx.domain))
@@ -335,6 +338,19 @@ async def run(ctx: Ctx) -> CheckResult:
                       f"Third-party relay {target} ({host}, named in SPF) is listed on {z.name}{policy}",
                       "This is the provider's infrastructure, often shared with other customers; only "
                       "the provider can delist it. " + detail)
+            elif role == "MX" and spf_known and target not in sending:
+                # Blocklists rate sending; an address that only receives the
+                # domain's mail is affected only if it also sends (bounces).
+                sev = {"FAIL": "WARN", "WARN": "INFO"}.get(sev, sev)
+                listing["inbound_only"] = True
+                hosted = mx.get("inbound_providers") or []
+                who = (f"the {hosted[0]} gateway's infrastructure, often shared with its other customers; only "
+                       f"the provider can delist it. ") if hosted else ""
+                c.add(f"listed_{z.key}", Status(sev),
+                      f"Inbound-only MX address {target} is listed on {z.name}{policy}",
+                      "Blocklists rate sending reputation; this address only receives the domain's mail (SPF "
+                      f"does not name it), so the listing matters mainly if it also sends, e.g. bounces. {who}"
+                      + detail)
             else:
                 what = f"{role} address {target}" if z.kind == "ip" else f"domain {target}"
                 c.add(f"listed_{z.key}", Status(sev), f"{what} is listed on {z.name}{policy}", detail)
@@ -343,7 +359,7 @@ async def run(ctx: Ctx) -> CheckResult:
             val = score_value(codes)
             if val is not None:
                 label = z.name.split(" (")[0]
-                sends = target in sending
+                sends = target in sending or not spf_known
                 scores.append({"zone": z.name, "ip": target, "role": role, "score": val, "sends_mail": sends})
                 who = f"{role} address {target}" if role != "relay" else f"Third-party relay {target}"
                 if val >= 70:

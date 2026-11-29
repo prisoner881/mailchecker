@@ -5,6 +5,19 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.7 — 2026-11-29
+
+Fix from testing domains in NAICS sector 22 (utilities).
+
+### Changed
+- **Blocklist listings of inbound-only MX addresses are one level lower**
+  (FAIL → WARN, WARN → INFO). These are MX addresses that SPF does not name
+  as senders. The finding says the listing matters mainly if the address
+  also sends mail, and for a recognized gateway that only the provider can
+  delist it. Without an evaluated SPF record, MX addresses are still treated
+  as possible senders, as are low Sender Scores. Listings gain
+  `inbound_only` in the data.
+
 ## 0.2.6 — 2026-11-29
 
 Fixes from testing domains in NAICS sector 21 (mining, oil and gas).

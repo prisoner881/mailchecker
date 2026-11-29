@@ -137,7 +137,7 @@ def test_low_score_on_inbound_only_mx_is_info(monkeypatch):
     ctx = make_ctx({"1.1.1.1.score.test": {"A": ["127.0.4.53"]}, "2.2.2.2.score.test": {"A": ["127.0.4.40"]}},
                    blocklists=True)
     ctx.check("mx").data["ips"] = ["1.1.1.1"]
-    ctx.check("spf").data["relay_ips"] = [{"ip": "2.2.2.2", "host": "relay.provider.test"}]
+    ctx.check("spf").data.update(own_ips=[], relay_ips=[{"ip": "2.2.2.2", "host": "relay.provider.test"}])
     c = run(blocklists.run(ctx))
     by_ip = {f.message.split()[2].rstrip(":"): f for f in c.findings if f.id == "blocklists.score_score"}
     assert by_ip["1.1.1.1"].status.value == "INFO" and "inbound-only" in by_ip["1.1.1.1"].message
@@ -157,3 +157,16 @@ def test_network_wide_list_hits_collapse_into_one_finding(monkeypatch):
     hits = [f for f in c.findings if f.id == "blocklists.listed_uceprotect3"]
     assert len(hits) == 1 and hits[0].message.startswith("3 address(es)") and "whole networks" in hits[0].message
     assert len(c.data["listings"]) == 3  # the data still has every listing
+
+
+def test_listing_of_inbound_only_mx_is_downgraded(monkeypatch):
+    zones = (Zone("major", "Major list", "bl.major.test", "ip", test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    ctx = make_ctx({"1.1.1.1.bl.major.test": {"A": ["127.0.0.2"]}, "2.2.2.2.bl.major.test": {"A": ["127.0.0.2"]}},
+                   blocklists=True)
+    ctx.check("mx").data.update(ips=["1.1.1.1", "2.2.2.2"], inbound_providers=["Proofpoint"])
+    ctx.check("spf").data["own_ips"] = ["2.2.2.2"]  # this MX address also sends
+    c = run(blocklists.run(ctx))
+    msgs = sorted((f.status.value, f.message) for f in c.findings if f.id == "blocklists.listed_major")
+    assert msgs[0][0] == "FAIL" and "2.2.2.2" in msgs[0][1]
+    assert msgs[1][0] == "WARN" and "Inbound-only MX address 1.1.1.1" in msgs[1][1]
