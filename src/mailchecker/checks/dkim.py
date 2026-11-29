@@ -451,8 +451,13 @@ async def run(ctx: Ctx) -> CheckResult:
     active = 0
     for k in keys:
         if len(k["records"]) > 1:
-            c.fail("multiple_records", f"Selector {k['selector']} has {len(k['records'])} key records; "
-                   "verification is unpredictable")
+            pkeys = {re.sub(r"\s+", "", parse_tags(r)[0].get("p", "")) for r in k["records"]}
+            if len(pkeys) == 1:
+                c.warn("duplicate_records", f"Selector {k['selector']} has {len(k['records'])} TXT records "
+                       "publishing the same key; verification works, but the duplicates should be removed")
+            else:
+                c.fail("multiple_records", f"Selector {k['selector']} has {len(k['records'])} TXT records with "
+                       "different keys; receivers pick one at random, so verification is unpredictable")
         rec = k["records"][0]
         info = analyze_key(rec)
         via = providers.from_dkim_cname(k["cname"]) if k["cname"] else None

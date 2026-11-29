@@ -261,3 +261,15 @@ def test_non_dkim_wildcard_txt_does_not_flood_findings():
     assert status_of(c, "wildcard") == "INFO" and "not a DKIM key" in next(
         f.message for f in c.findings if f.id == "dkim.wildcard")
     assert [s["selector"] for s in c.data["selectors"]] == ["s1"] and c.data["domainkey_node"] == "present"
+
+
+def test_duplicate_selector_records_same_vs_different_keys():
+    same = {"s1._domainkey.example.com": {"TXT": [f"k=rsa; t=s; p={P2048}", f"k=rsa; t=s;p={P2048}"]}}
+    ctx = make_ctx(same, dkim_selectors=["s1"], dkim_brute=False)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    assert status_of(c, "duplicate_records") == "WARN" and status_of(c, "multiple_records") is None
+    diff = {"s1._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}", f"v=DKIM1; p={P1024}"]}}
+    ctx = make_ctx(diff, dkim_selectors=["s1"], dkim_brute=False)
+    ctx.report.sends_mail = True
+    assert status_of(run(dkim.run(ctx)), "multiple_records") == "FAIL"

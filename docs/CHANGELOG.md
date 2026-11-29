@@ -5,6 +5,16 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.15 — 2026-11-29
+
+Fix from testing domains in NAICS sector 53 (real estate).
+
+### Changed
+- **Several TXT records at one DKIM selector are a FAIL only when they
+  publish different keys.** Records that carry the same key (differing only
+  in spacing, for example) verify reliably; they are now a WARN
+  (`dkim.duplicate_records`) recommending clean-up.
+
 ## 0.2.14 — 2026-11-29
 
 Improvement from testing domains in NAICS sector 52 (finance and insurance).
