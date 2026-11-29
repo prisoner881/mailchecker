@@ -114,8 +114,10 @@ async def run(ctx: Ctx) -> CheckResult:
     except httpx.ConnectError as e:
         msg = str(e)
         if "CERTIFICATE_VERIFY_FAILED" in msg or "certificate verify failed" in msg.lower():
-            c.fail("policy_cert", f"Policy host certificate is not valid for mta-sts.{ctx.domain}; senders "
-                   "ignore the policy", msg[:200])
+            m = re.search(r"certificate verify failed: ([^(]+)", msg)
+            reason = m.group(1).strip() if m else "it does not validate"
+            c.fail("policy_cert", f"Policy host certificate for mta-sts.{ctx.domain} is invalid ({reason}); "
+                   "senders ignore the policy", msg[:200])
         else:
             c.fail("policy_unreachable", f"Policy host mta-sts.{ctx.domain} is unreachable", msg[:200])
         return c

@@ -5,6 +5,17 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.8 — 2026-11-29
+
+Improvements from testing domains in NAICS sector 23 (construction).
+
+### Changed
+- An invalid MTA-STS policy-host certificate gives its reason in the
+  message, e.g. "(certificate has expired)".
+- A DKIM selector whose TXT record holds a host name is reported as what it
+  almost always is: a CNAME entered as TXT, leaving the selector with no key.
+- Proofpoint is also recognized from `gpphosted.com` MX hosts and SPF includes.
+
 ## 0.2.7 — 2026-11-29
 
 Fix from testing domains in NAICS sector 22 (utilities).

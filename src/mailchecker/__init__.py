@@ -1,6 +1,6 @@
 """mailchecker: evaluate the email configuration and security of domains."""
 
-__version__ = "0.2.7"
+__version__ = "0.2.8"
 NAME = "mailchecker"
 BANNER = f"{NAME} {__version__}"
 TAGLINE = "Checks a domain's mail DNS, authentication, transport security and reputation."

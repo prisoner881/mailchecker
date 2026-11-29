@@ -379,8 +379,14 @@ async def run(ctx: Ctx) -> CheckResult:
             continue
         if not r["records"]:
             if r["other"] and r["rcode"] == "NOERROR":
-                c.warn("not_a_key", f"Selector {r['selector']} has a TXT record that is not a DKIM key",
-                       r["other"][0][:200])
+                txt = r["other"][0].strip().rstrip(".")
+                if re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", txt, re.IGNORECASE):
+                    c.warn("not_a_key", f"Selector {r['selector']} is a TXT record holding the host name {txt}: a "
+                           "CNAME was entered as TXT, so the selector has no key",
+                           "Replace the TXT record with a CNAME to that host name.")
+                else:
+                    c.warn("not_a_key", f"Selector {r['selector']} has a TXT record that is not a DKIM key",
+                           r["other"][0][:200])
             continue
         if wildcard_records and set(r["records"]) <= wildcard_records:
             continue

@@ -76,3 +76,12 @@ def test_skipped_for_non_mail_domains():
     ctx = make_ctx({})
     ctx.report.mail_profile = "null_mx"
     assert run(mta_sts.run(ctx)).status.value == "SKIP"
+
+
+@respx.mock
+def test_certificate_failure_reason_is_in_the_message():
+    respx.get(URL).mock(side_effect=httpx.ConnectError(
+        "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1035)"))
+    c = run(mta_sts.run(ctx_with()))
+    f = next(x for x in c.findings if x.id == "mta_sts.policy_cert")
+    assert f.status.value == "FAIL" and "(certificate has expired)" in f.message

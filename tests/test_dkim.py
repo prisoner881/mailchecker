@@ -229,3 +229,12 @@ def test_no_dkim_on_a_domain_with_no_signs_of_sending_is_info():
     ctx.report.mail_profile = "implicit_mx"
     c = run(dkim.run(ctx))
     assert status_of(c, "none_no_mail_signs") == "INFO" and status_of(c, "none") is None
+
+
+def test_cname_entered_as_txt_is_named():
+    ctx = make_ctx({"s2._domainkey.example.com": {"TXT": ["s2.domainkey.u123.wl106.sendgrid.net"]}},
+                   dkim_selectors=["s2"], dkim_brute=False)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    f = next(x for x in c.findings if x.id == "dkim.not_a_key")
+    assert "a CNAME was entered as TXT" in f.message and "sendgrid.net" in f.message
