@@ -5,6 +5,29 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.20 — 2026-11-29
+
+Fixes from a 100-domain run on a network where the direct nameserver tests
+and WHOIS could run.
+
+### Fixed
+- **Serial mismatches between independent DNS providers were a WARN.** SOA
+  serials are now compared within each provider's servers. In a
+  multi-provider setup (for example two hosted DNS services), separate serials
+  are normal and reported as INFO (`nameservers.serials_per_provider`). A
+  mismatch among one provider's servers is still a WARN.
+- **WHOIS expiry dates in the EDUCAUSE (.edu) format were not read**
+  (`Domain expires:`), so .edu domains got no registration data.
+
+### Changed
+- **A primary nameserver missing from the parent zone is INFO**, as in DoH
+  mode. It fired on 15 of 100 large-company domains, nearly all deliberate
+  hidden primaries.
+- **The MTA-STS policy host is resolved before the policy is fetched.** One
+  that doesn't resolve is reported as such (`mta_sts.policy_host_missing`),
+  naming the CNAME target when the host is a dangling alias. Previously
+  this was only "unreachable".
+
 ## 0.2.19 — 2026-11-29
 
 Found while re-running all NAICS batches on 0.2.18.

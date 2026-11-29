@@ -20,7 +20,7 @@ MAX_BYTES = 200_000
 _EXPIRY = re.compile(
     r"^\s*(?:Registry Expiry Date|Registrar Registration Expiration Date|Expiration Date|Expiry Date|"
     r"Expiry date|Expires On|Expires on|Expires|expires|Expiration Time|paid-till|Valid Until|"
-    r"validity|Renewal Date|renewal date|Record expires on|Domain Expiration Date)\s*\.*:\s*(.+?)\s*$",
+    r"validity|Renewal Date|renewal date|Record expires on|Domain Expiration Date|Domain expires)\s*\.*:\s*(.+?)\s*$",
     re.IGNORECASE | re.MULTILINE)
 _STATUS = re.compile(r"^\s*(?:Domain Status|Status|state)\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 _REFER = re.compile(r"^\s*(?:refer|whois)\s*:\s*(\S+)", re.IGNORECASE | re.MULTILINE)

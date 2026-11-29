@@ -10,7 +10,7 @@ GOOD = "version: STSv1\r\nmode: enforce\r\nmx: mx1.example.com\r\nmx: *.backup.e
 
 
 def ctx_with(record="v=STSv1; id=20240101", hosts=("mx1.example.com",)):
-    ctx = make_ctx({"_mta-sts.example.com": {"TXT": [record]}})
+    ctx = make_ctx({"_mta-sts.example.com": {"TXT": [record]}, "mta-sts.example.com": {"A": ["192.0.2.10"]}})
     ctx.report.mail_profile = "active"
     ctx.check("mx").data["hosts"] = list(hosts)
     return ctx
@@ -98,3 +98,12 @@ def test_policy_timeout_is_error_not_fail(monkeypatch):
     respx.get(URL).mock(side_effect=httpx.ConnectTimeout("slow"))
     c = run(mta_sts.run(ctx_with()))
     assert status_of(c, "policy_fetch") == "ERROR"
+
+
+def test_policy_host_that_does_not_resolve():
+    ctx = make_ctx({"_mta-sts.example.com": {"TXT": ["v=STSv1; id=1"]}, "gone.cdn.test": {"TXT": ["x"]}},
+                   cnames={"mta-sts.example.com": "gone.cdn.test"})
+    ctx.report.mail_profile = "active"
+    c = run(mta_sts.run(ctx))
+    f = next(x for x in c.findings if x.id == "mta_sts.policy_host_missing")
+    assert f.status.value == "FAIL" and "CNAME to gone.cdn.test, which has no address" in f.message

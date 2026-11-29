@@ -106,6 +106,15 @@ async def run(ctx: Ctx) -> CheckResult:
 
     url = f"https://mta-sts.{ctx.domain}/.well-known/mta-sts.txt"
     c.data["policy_url"] = url
+    host = f"mta-sts.{ctx.domain}"
+    ips, answers = await ctx.dns.addresses(host)
+    if not ips and not any(a.failed for a in answers):
+        target = next((a.cname for a in answers if a.cname), "")
+        c.fail("policy_host_missing", f"Policy host {host} does not resolve"
+               + (f": it is a CNAME to {target}, which has no address" if target else ""),
+               "Senders cannot fetch the policy, so MTA-STS is not in effect. Publish the policy host, or remove "
+               "the _mta-sts record.")
+        return c
     try:
         from ..http import get_with_retry
 

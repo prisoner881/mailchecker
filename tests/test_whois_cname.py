@@ -147,3 +147,34 @@ def test_rdap_is_retried_and_a_failure_is_an_error(monkeypatch):
         asyncio.run(domain.registration(ctx))
         assert status_of(ctx.check("domain"), "rdap_unavailable") == "INFO"
     assert rdap_mod.RDAP_BASE
+
+
+def test_educause_expiry_format():
+    text = ("Domain Name: EXAMPLE.EDU\n\nRegistrant:\n\tExample University\n\n"
+            "Domain record activated:    01-Jan-1990\nDomain record last updated: 15-Jul-2026\n"
+            "Domain expires:             31-Jul-2027\n")
+    assert parse(text)["expires"].date() == dt.date(2027, 7, 31)
+
+
+def test_dns_provider_grouping():
+    from mailchecker.checks.nameservers import dns_provider
+
+    assert dns_provider("ns-1328.awsdns-38.org") == dns_provider("ns-1652.awsdns-14.co.uk") == "awsdns"
+    assert dns_provider("dns1.p06.nsone.net") == "nsone"
+    assert dns_provider("a1-190.akam.net") == "akam"
+    assert dns_provider("pdns77.ultradns.biz") == dns_provider("pdns77.ultradns.com") == "ultradns"
+
+
+def test_serials_compared_within_each_provider_only():
+    from mailchecker.checks.nameservers import serial_findings
+    from mailchecker.models import new_check
+
+    multi = [{"host": "dns1.p06.nsone.net", "serial": 1652977987}, {"host": "dns2.p06.nsone.net", "serial": 1652977987},
+             {"host": "ns-244.awsdns-30.com", "serial": 1}, {"host": "ns-1652.awsdns-14.co.uk", "serial": 1}]
+    c = new_check("nameservers")
+    serial_findings(c, multi)
+    assert status_of(c, "serials_per_provider") == "INFO" and status_of(c, "serial_mismatch") is None
+    single = [{"host": "ns0.dnsmadeeasy.com", "serial": 2009083491}, {"host": "ns1.dnsmadeeasy.com", "serial": 2009083492}]
+    c = new_check("nameservers")
+    serial_findings(c, single)
+    assert status_of(c, "serial_mismatch") == "WARN" and "dnsmadeeasy" in c.findings[0].message

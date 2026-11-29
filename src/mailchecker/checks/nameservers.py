@@ -16,6 +16,31 @@ from ..models import CheckResult
 RECURSION_PROBE = "a.root-servers.net"
 
 
+def dns_provider(host: str) -> str:
+    """A provider key for a nameserver host: the registrable domain's label with
+    numbering removed, so ns-1.awsdns-38.org and ns-2.awsdns-14.co.uk match."""
+    from ..domains import org_domain
+
+    label = org_domain(host).split(".")[0]
+    return re.sub(r"-?\d+$", "", label) or label
+
+
+def serial_findings(c: CheckResult, probes: list[dict]) -> None:
+    # Serials only have to agree among one provider's servers: independent
+    # providers (multi-provider DNS) keep separate serials for the same zone.
+    by_provider: dict[str, set] = {}
+    for p in probes:
+        if p["serial"] is not None:
+            by_provider.setdefault(dns_provider(p["host"]), set()).add(p["serial"])
+    out_of_sync = {prov: s for prov, s in by_provider.items() if len(s) > 1}
+    for prov, s in out_of_sync.items():
+        c.warn("serial_mismatch", f"SOA serials differ between {prov} nameservers "
+               f"({', '.join(map(str, sorted(s)))}); zone copies are out of sync")
+    if not out_of_sync and len({next(iter(s)) for s in by_provider.values()}) > 1:
+        c.info("serials_per_provider", f"{len(by_provider)} DNS providers ({', '.join(sorted(by_provider))}) keep "
+               "separate SOA serials, as is normal for multi-provider DNS; each provider's copies agree")
+
+
 async def find_zone(ctx: Ctx, name: str) -> str:
     """The zone apex that contains ``name`` (the closest name with an SOA)."""
     labels = name.split(".")
@@ -182,10 +207,7 @@ async def run(ctx: Ctx) -> CheckResult:
         elif p["rcode"] != "NOERROR" or not p["authoritative"]:
             c.fail("lame", f"Nameserver {p['host']} is not authoritative for {zone} "
                    f"(lame delegation; rcode {p['rcode']})")
-    serials = {p["serial"] for p in probes if p["serial"] is not None}
-    if len(serials) > 1:
-        c.warn("serial_mismatch", f"SOA serials differ between nameservers ({', '.join(map(str, sorted(serials)))}); "
-               "zone copies are out of sync")
+    serial_findings(c, probes)
 
     await _delegation(ctx, c, zone, hosts, ns_ips)
     live = [p for p in probes if p["responding"]]
@@ -228,9 +250,9 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
             if mname in parent_ns:
                 c.ok("primary_at_parent", f"Primary nameserver {mname} (SOA) is listed at the parent")
             else:
-                c.warn("primary_not_at_parent", f"Primary nameserver {mname} named in the SOA is not listed at "
-                       "the parent zone", "Expected for a deliberately hidden primary; otherwise the SOA "
-                       "names the wrong server.")
+                c.info("primary_not_at_parent", f"Primary nameserver {mname} named in the SOA is not listed at "
+                       "the parent zone (a hidden primary)", "Common and harmless when the primary is deliberately "
+                       "hidden; otherwise the SOA names the wrong server.")
         child = set(hosts)
         if parent_ns != child:
             only_p, only_c = sorted(parent_ns - child), sorted(child - parent_ns)
