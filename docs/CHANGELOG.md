@@ -5,6 +5,19 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.19 — 2026-11-29
+
+Found while re-running all NAICS batches on 0.2.18.
+
+### Added
+- **Failed DKIM selector lookups are reported** (`dkim.lookups_failed`, INFO,
+  with `selector_lookups_failed` in the data). These are lookups that still
+  fail after retries. DKIM confidence drops to medium, since a key under one
+  of those selectors may have been missed. Previously a failed lookup looked
+  the same as a selector that doesn't exist.
+- **SMTP2GO is recognized** (`smtp2go.net` DKIM CNAME targets, `smtp2go.com`
+  SPF include).
+
 ## 0.2.18 — 2026-11-29
 
 Fix found while re-running the earlier NAICS batches on 0.2.17.

@@ -564,6 +564,13 @@ async def run(ctx: Ctx) -> CheckResult:
         c.confidence = "low"
         c.error("lookup_failed", f"Lookup of {base} failed ({dk.rcode}); DKIM could not be assessed")
 
+    failed = [r["selector"] for r in results if r["rcode"] not in ("NOERROR", "NXDOMAIN")]
+    if failed:
+        c.info("lookups_failed", f"{len(failed)} of {len(results)} selector lookups failed even after retries; keys "
+               "under those selectors may have been missed", "Not checked: " + ", ".join(failed[:15])
+               + (" …" if len(failed) > 15 else ""))
+        if c.confidence == "high":
+            c.confidence = "medium"
     if tenant:
         c.info("cloud_tenant", f"DKIM delegation reveals the hosted-mailbox tenant name '{tenant}'")
     hosts_found = {e["hosted_by"] for e in selectors_out} | {e["likely_service"] for e in selectors_out}
@@ -581,6 +588,7 @@ async def run(ctx: Ctx) -> CheckResult:
         wildcard=bool(wildcard_records or wildcard_cname or wildcard_other),
         selectors=selectors_out,
         selectors_tried=len(cands.order),
+        selector_lookups_failed=failed,
         targeted_selectors=targeted,
         services_considered=[providers.BY_KEY[k].label for k in service_keys if k in providers.BY_KEY],
         verification_records=verified,

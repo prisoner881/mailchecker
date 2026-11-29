@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.2.18** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.18`. `mailchecker --version` prints that line too.
+Current version: **0.2.19** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.19`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -92,7 +92,7 @@ DNS offers no way to list a domain's DKIM selectors. A key can only be found by 
    * selector names found in Certificate Transparency logs (optional, `--dkim-ct`; rarely productive, because certificates can't name `_domainkey` hosts);
    * generated date-style selectors (`2026`, `202611`, `s2026`, …);
    * about 150 common selectors (`--no-dkim-guess` turns these off).
-4. **Every candidate is looked up**, with CNAMEs followed. A CNAME to a name that doesn't exist is reported. If the target's domain isn't registered at all, that is flagged as a takeover risk: anyone who registers that domain could sign mail as yours.
+4. **Every candidate is looked up**, with CNAMEs followed. Lookups that still fail after retries are listed (`dkim.lookups_failed`), and confidence drops to medium, since keys under those selectors may have been missed. A CNAME to a name that doesn't exist is reported. If the target's domain isn't registered at all, that is flagged as a takeover risk: anyone who registers that domain could sign mail as yours.
 5. **Every key is parsed for real** (exact modulus size, not an estimate from the record length).
 
 Each key is attributed to a service. `hosted_by` comes from its CNAME target, which is reliable. When there's no CNAME, `likely_service` is filled in when exactly one detected service uses that selector name; it's shown with a `?` in the console and CSV, for example `m1 (rsa 1024, Marketo?)`. `found_via` records only which hint caused the lookup. It is not an attribution: Atlassian and SendGrid both use `s1`/`s2`, and the CNAME tells them apart. The result also reports the hosted-mailbox tenant name when a cloud office suite's DKIM delegation reveals it.

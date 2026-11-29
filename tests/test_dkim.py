@@ -279,3 +279,13 @@ def test_truncated_key_is_named():
     truncated = P1024[:186]  # cut short, as seen in the wild
     msgs = [m for st, i, m in analyze_key(f"v=DKIM1; k=rsa; p={truncated}")["issues"] if i == "bad_key"]
     assert msgs and "truncated" in msgs[0]
+
+
+def test_failed_selector_lookups_are_reported():
+    zone = {"s1._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}"]}}
+    ctx = make_ctx(zone, dkim_selectors=["s1", "s2"], dkim_brute=False, fail=["s2._domainkey.example.com"])
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    f = next(x for x in c.findings if x.id == "dkim.lookups_failed")
+    assert f.status.value == "INFO" and "s2" in f.detail and c.confidence == "medium"
+    assert c.data["selector_lookups_failed"] == ["s2"]
