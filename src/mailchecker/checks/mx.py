@@ -189,14 +189,20 @@ def rdns_findings(ctx: Ctx) -> None:
     sending = set(spf.get("own_ips") or []) | {r["ip"] for r in spf.get("relay_ips") or []}
 
     def split(ips):
+        if ctx.report.mail_profile == "implicit_mx":
+            return [], ips  # the fallback address is a web host, not a mail sender
         if not known:
             return ips, []  # can't tell: assume they send
         return [i for i in ips if i in sending], [i for i in ips if i not in sending]
 
     no_ptr = [r["ip"] for r in rdns if not r["ptr"] and not r["failed"]]
     unconfirmed = [r["ip"] for r in rdns if r["ptr"] and not r["fcrdns"]]
-    inbound_note = ("These addresses only receive mail for the domain (SPF does not name them), and reverse DNS "
-                    "matters mainly for sending addresses.")
+    if ctx.report.mail_profile == "implicit_mx":
+        inbound_note = ("With no MX record, this is the domain's address record (usually a web server); reverse "
+                        "DNS matters mainly for addresses that send mail.")
+    else:
+        inbound_note = ("These addresses only receive mail for the domain (SPF does not name them), and reverse "
+                        "DNS matters mainly for sending addresses.")
     send_np, in_np = split(no_ptr)
     send_un, in_un = split(unconfirmed)
     if send_np:

@@ -114,3 +114,19 @@ def test_network_owner_is_not_reported_as_the_mail_service(monkeypatch):
     assert c.data["inbound_providers"] == [] and c.data["network_provider_keys"] == ["amazon_ses"]
     assert status_of(c, "provider") is None
     assert "belong(s) to: Amazon Technologies Inc." in next(f.message for f in c.findings if f.id == "mx.network_owner")
+
+
+def test_government_cloud_m365_is_recognized():
+    from mailchecker.providers import cloud_tenant_from_cname, from_mx_host
+
+    assert from_mx_host("boeing.mail.protection.office365.us").key == "m365"
+    assert cloud_tenant_from_cname("selector1-x-com._domainkey.acme.onmicrosoft.us") == "acme"
+
+
+def test_reverse_dns_on_implicit_mx_web_host_is_info():
+    zone = {"example.com": {"A": ["8.8.8.8"]}}
+    ctx = make_ctx(zone)
+    run(mx.run(ctx))
+    mx.rdns_findings(ctx)  # no SPF evaluated, but the fallback host is a web server
+    assert status_of(ctx.check("mx"), "no_ptr_inbound") == "INFO"
+    assert status_of(ctx.check("mx"), "no_ptr") is None

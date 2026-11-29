@@ -32,10 +32,10 @@ class Provider:
 
 PROVIDERS: tuple[Provider, ...] = (
     Provider("m365", "Microsoft 365 / Exchange Online",
-             mx=("mail.protection.outlook.com", "mx.microsoft"),
-             spf=("spf.protection.outlook.com",),
+             mx=("mail.protection.outlook.com", "mx.microsoft", "mail.protection.office365.us"),
+             spf=("spf.protection.outlook.com", "spf.protection.office365.us"),
              verification=("ms=",),
-             dkim_cname=("onmicrosoft.com", "dkim.mail.microsoft"),
+             dkim_cname=("onmicrosoft.com", "onmicrosoft.us", "dkim.mail.microsoft"),
              rdap=("microsoft",),
              selectors=("selector1", "selector2")),
     Provider("google", "Google Workspace",
@@ -244,7 +244,7 @@ def from_network_owner(name: str) -> Provider | None:
     return None
 
 
-_TENANT = re.compile(r"_domainkey\.([a-z0-9-]+)\.(?:onmicrosoft\.com|[a-z0-9-]+\.dkim\.mail\.microsoft)$")
+_TENANT = re.compile(r"_domainkey\.([a-z0-9-]+)\.(?:onmicrosoft\.(?:com|us)|[a-z0-9-]+\.dkim\.mail\.microsoft)$")
 
 
 def cloud_tenant_from_cname(target: str) -> str:

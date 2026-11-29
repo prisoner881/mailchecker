@@ -5,6 +5,20 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.9 — 2026-11-29
+
+Improvements from testing domains in NAICS sectors 31–33 (manufacturing).
+
+### Added
+- **Microsoft 365 GCC High** (US government cloud) is recognized:
+  `mail.protection.office365.us` MX hosts, `spf.protection.office365.us`, and
+  `onmicrosoft.us` DKIM delegations, including tenant-name extraction.
+
+### Changed
+- Reverse-DNS findings for an implicit-MX domain's fallback address (its
+  address record, usually a web server) are INFO. Reverse DNS matters for
+  sending addresses, not for that host.
+
 ## 0.2.8 — 2026-11-29
 
 Improvements from testing domains in NAICS sector 23 (construction).
