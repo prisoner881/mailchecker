@@ -2,8 +2,31 @@
 
 All notable changes to mailchecker.
 
-Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
-features bump the middle number (0.2.0, …) and reset the last.
+Versioning (from 1.0.0): bug fixes and severity or wording corrections bump
+the last number (1.0.1, …). New checks and features bump the middle number
+(1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
+identifiers, bump the first number (2.0.0).
+
+## 1.0.0 — 2026-11-29
+
+First stable release. No functional changes from 0.2.21.
+
+1.0.0 was validated on 100 large-organization domains, five from each of
+the 20 NAICS sectors. They were run repeatedly through development, and
+twice in full on a network where the direct nameserver tests, WHOIS and
+complete blocklist coverage could run. Every change in results between
+runs was traced to an intended fix or to changes in the domains themselves.
+
+- **Checks:** domain registration (RDAP with WHOIS fallback), nameservers,
+  CNAME use, DNSSEC/DANE, MX, SPF (recursive), DKIM (multi-source selector
+  discovery), DMARC, MTA-STS, TLS-RPT, BIMI (schema and certificate chain),
+  SMTP/STARTTLS with an opt-in open-relay probe, 37 IP and 5 domain
+  blocklists plus Sender Score, and cross-check posture.
+- **Output:** console, CSV and JSON. Finding identifiers, CSV columns and
+  the JSON layout are now stable within 1.x.
+- **SMTP and open-relay probes** have been tested against a local server,
+  but not yet against live mail servers (outbound port 25 was unavailable
+  during validation).
 
 ## 0.2.21 — 2026-11-29
 
