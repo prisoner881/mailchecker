@@ -5,6 +5,28 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.1 — 2026-11-29
+
+### Fixed
+- **SPF third-party relays reported as the domain's own addresses.** `a:` and
+  `mx:` terms that name hosts outside the domain are third-party (often
+  shared) relays. They are now kept apart (`relay_ips` in SPF data) and
+  checked as such. A listing names the relay host, is one level lower in
+  severity, and says only the provider can delist it.
+- **Sender Score switched off by the health check.** The check treated a
+  score returned for 127.0.0.1 as "answers for everything". For reputation
+  services, only a refusal or no answer now disqualifies.
+- **Blocklist lookups failing under load** (seen with UCEPROTECT). Lookups
+  are limited to 4 at a time per list. Failures are retried twice, 1 and 3
+  seconds apart, without reusing the cached failure. A list that still
+  fails is dropped for the rest of the run.
+- **Port 25 wrongly reported as blocked.** The port-25 test host was tried
+  over IPv6 first. On a machine with an IPv6 address but no working IPv6
+  route, the attempt hung until the timeout. The test now uses IPv4, like
+  the MX probes. A failed test no longer stops the MX probes: the
+  "probably blocked" error is reported only when the MX hosts don't answer
+  either.
+
 ## 0.2.0 — 2026-11-28
 
 ### Added

@@ -100,6 +100,9 @@ class SpfEvaluator:
         self.include_targets: list[str] = []
         self.services: dict[str, str] = {}
         self.own_ips: set[str] = set()
+        # Addresses of hosts outside the domain named by a:/mx: terms in the
+        # domain's own record: third-party (often shared) relays.
+        self.relay_ips: dict[str, str] = {}
         self.ipv4_addresses = 0
         self.macros = False
         self._seen_findings: set[tuple[str, str]] = set()
@@ -287,8 +290,8 @@ class SpfEvaluator:
             if all(a.void for a in answers):
                 self.void += 1
                 self.note(Status.WARN, "void_term", f"'{t.raw}'{where}: {dom} has no A/AAAA records (void lookup)")
-            if own and t.qualifier == "+":
-                self.own_ips.update(ip for ip in ips if not c4 or c4 == "32")
+            if own and t.qualifier == "+" and (not c4 or c4 == "32"):
+                self._collect(ips, dom)
             return
         ans = await self.dns.query(dom, "MX")
         if ans.void:
@@ -299,11 +302,18 @@ class SpfEvaluator:
         if len(hosts) > 10:
             self.note(Status.FAIL, "mx_limit",
                       f"'{t.raw}'{where}: {dom} has {len(hosts)} MX hosts; more than 10 is a permerror")
-        if own and t.qualifier == "+":
+        if own and t.qualifier == "+" and (not c4 or c4 == "32"):
             for h in hosts[:10]:
                 ips, _ = await self.dns.addresses(h)
-                if not c4 or c4 == "32":
-                    self.own_ips.update(ips)
+                self._collect(ips, h)
+
+    def _collect(self, ips: list[str], host: str) -> None:
+        """File a host's addresses as the domain's own, or as a third party's."""
+        if self._own(host):
+            self.own_ips.update(ips)
+        else:
+            for ip in ips:
+                self.relay_ips.setdefault(ip, host)
 
 
 def effective_all(node: Node) -> str:
@@ -407,6 +417,7 @@ async def run(ctx: Ctx) -> CheckResult:
         authorizes_senders=authorizes_senders(tree),
         ipv4_addresses_authorized=ev.ipv4_addresses,
         own_ips=sorted(ev.own_ips),
+        relay_ips=[{"ip": ip, "host": h} for ip, h in sorted(ev.relay_ips.items()) if ip not in ev.own_ips],
         tree=tree.to_dict(),
     )
     return c

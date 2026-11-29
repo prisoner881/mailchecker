@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **0.2.0** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.0`. `mailchecker --version` prints that line too.
+Current version: **0.2.1** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 0.2.1`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -148,7 +148,7 @@ Each check has a confidence (`high`, `medium`, `low`) saying how sure the result
 |---|---|---|
 | DNS (port 53, UDP/TCP) | Everything. Direct queries to the domain's nameservers for the nameserver tests. | Use `--dns doh`. Lookups then go over HTTPS, and the direct nameserver tests are skipped. |
 | HTTPS (443) | MTA-STS policy, BIMI logo and certificate, RDAP, optional Certificate Transparency search, DNS-over-HTTPS. | The affected checks report `ERROR`. |
-| SMTP (port 25, outbound) | SMTP and open-relay tests. | Many networks block outbound port 25. Once per run, the tool tests whether it can reach port 25 at all (on a large mailbox provider's MX host; `--smtp-canary` changes it). If it can't, the SMTP check reports `ERROR` with that reason instead of marking every server as down. Run the tool from a host that can reach port 25 for these tests. |
+| SMTP (port 25, outbound) | SMTP and open-relay tests. | Many networks block outbound port 25. Once per run, the tool also tries port 25 on a test host (a large mailbox provider's MX host, over IPv4; `--smtp-canary` changes it). The MX hosts are always probed. When none of them answers and the test host doesn't either, the SMTP check reports `ERROR` (port 25 is probably blocked here) instead of blaming the domain's servers. Run the tool from a host that can reach port 25 for these tests. |
 
 **What touches the domain's own servers:** direct nameserver queries (including one AXFR attempt and one recursion test per nameserver), SMTP connections to the MX hosts, and HTTPS fetches of the MTA-STS policy and BIMI assets. `--passive` turns all of these off. Lookups through your resolver, RDAP and blocklist queries still happen. `--no-smtp` turns off only the SMTP connections.
 
@@ -156,9 +156,13 @@ Each check has a confidence (`high`, `medium`, `low`) saying how sure the result
 
 ## Blocklists
 
-IP blocklists are queried for the MX addresses and for the addresses the domain's own SPF record names (single addresses and ranges up to /29, plus its `a`/`mx` terms). Domain blocklists are queried for the domain and, for a subdomain, its organizational domain.
+IP blocklists are queried for the MX addresses and for the addresses the domain's own SPF record names (single addresses and ranges up to /29, plus the hosts its `a`/`mx` terms name inside the domain). Domain blocklists are queried for the domain and, for a subdomain, its organizational domain.
 
-* **Health check.** Before its first use in a run, each list is asked about its documented test entry (which it must list) and about `127.0.0.1` (which it must not list). Lists that fail are not used, and the report says why. A list fails if it is dead, refusing queries, or answering "listed" for everything.
+**Third-party relays.** An `a:` or `mx:` term that names a host outside the domain (for example a mail-security provider's outbound relay) authorizes someone else's infrastructure, often shared with that provider's other customers. Up to 8 of those addresses are checked too. A listing is reported as a third-party relay, with the host named. Its severity is one level lower, since it still affects delivery of the domain's mail but only the provider can delist it.
+
+* **Slow lists.** Lookups are limited to 4 at a time per list. A failed lookup is retried twice, 1 and 3 seconds apart. A list whose lookups still fail is reported and dropped for the rest of the run.
+
+* **Health check.** Before its first use in a run, each list is asked about its documented test entry (which it must list) and about `127.0.0.1` (which it must not list, and must answer). Lists that fail are not used, and the report says why. A list fails if it is dead, refusing queries, or answering "listed" for everything. Reputation services (Sender Score) return a score for any address, so for them only a refusal or no answer disqualifies.
 * **Refusal codes.** Several lists answer special codes when they refuse a query: for example Spamhaus's `127.255.255.25x`, or `127.0.0.1` from SURBL and URIBL. Those codes are reported as "query refused", never as a listing. A list that starts refusing mid-run is dropped for the rest of the run.
 * **Public resolvers.** Several lists refuse queries that arrive through large public resolvers or DNS-over-HTTPS. For complete results, run your own recursive resolver and pass it with `--dnsbl-resolver`, or set an API key:
   * `MAILCHECKER_SPAMHAUS_DQS_KEY` replaces the free Spamhaus zones with the Data Query Service zones.

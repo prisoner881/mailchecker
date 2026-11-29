@@ -74,3 +74,56 @@ def test_ipv4_mapped_reversal_has_no_dots_inside_labels():
 
     labels = reverse_ip("::ffff:7f00:2").split(".")
     assert len(labels) == 32 and all(len(x) == 1 for x in labels)
+
+
+def test_third_party_relay_listing_is_labelled_and_downgraded(monkeypatch):
+    zones = (Zone("major", "Major list", "bl.major.test", "ip", test=""),
+             Zone("minor", "Minor list", "bl.minor.test", "ip", severity="WARN", test=""))
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    zone = {"1.1.1.1.bl.major.test": {"A": ["127.0.0.2"]}, "1.1.1.1.bl.minor.test": {"A": ["127.0.0.2"]}}
+    ctx = make_ctx(zone, blocklists=True)
+    ctx.check("spf").data["relay_ips"] = [{"ip": "1.1.1.1", "host": "relay.provider.test"}]
+    c = run(blocklists.run(ctx))
+    assert status_of(c, "relay_listed_major") == "WARN"
+    assert status_of(c, "relay_listed_minor") == "INFO"
+    f = next(f for f in c.findings if f.id == "blocklists.relay_listed_major")
+    assert "Third-party relay 1.1.1.1 (relay.provider.test" in f.message and "only the provider" in f.detail
+    assert c.data["listings"][0]["relay_host"] == "relay.provider.test"
+
+
+def test_score_zone_answering_the_health_probe_stays_usable(monkeypatch):
+    zones = (Zone("score", "Score (reputation)", "score.test", "ip", score=True, refused=("127.255.255.255",),
+                  test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    zone = {"1.0.0.127.score.test": {"A": ["127.0.4.0"]}, "1.1.1.1.score.test": {"A": ["127.0.4.88"]}}
+    ctx = make_ctx(zone, blocklists=True)
+    ctx.check("mx").data["ips"] = ["1.1.1.1"]
+    c = run(blocklists.run(ctx))
+    assert c.data["zones_unavailable"] == {}
+    assert c.data["reputation_scores"][0]["score"] == 88
+
+
+def test_failed_lookups_are_retried_without_the_cache(monkeypatch):
+    from helpers import FakeBackend
+
+    from mailchecker.dns import SERVFAIL, Answer
+
+    class Flaky(FakeBackend):
+        calls = 0
+
+        async def resolve(self, name, rdtype):
+            if name.startswith("1.1.1.1.bl.slow.test"):
+                Flaky.calls += 1
+                if Flaky.calls <= 3:  # the DNS layer's own retry, then ours
+                    return Answer(name, rdtype, SERVFAIL)
+            return await super().resolve(name, rdtype)
+
+    zones = (Zone("slow", "Slow list", "bl.slow.test", "ip", test=""),)
+    monkeypatch.setattr(blocklists, "ZONES", zones)
+    monkeypatch.setattr(blocklists, "RETRY_DELAYS", (0, 0))
+    ctx = make_ctx({"1.1.1.1.bl.slow.test": {"A": ["127.0.0.2"]}}, blocklists=True)
+    ctx.run.dns.backend = ctx.run.dnsbl_dns.backend = Flaky({"1.1.1.1.bl.slow.test": {"A": ["127.0.0.2"]}})
+    ctx.check("mx").data["ips"] = ["1.1.1.1"]
+    c = run(blocklists.run(ctx))
+    assert status_of(c, "listed_slow") == "FAIL"
+    assert status_of(c, "lookup_errors") is None

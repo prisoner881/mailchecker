@@ -134,6 +134,18 @@ ZONES: tuple[Zone, ...] = (
 )
 
 
+RETRY_DELAYS = (1.0, 3.0)  # seconds before each retry of a failed lookup
+PER_ZONE_CONCURRENCY = 4
+
+
+def _zone_sem(ctx: Ctx, z: Zone) -> asyncio.Semaphore:
+    """Limits concurrent lookups per list across the whole run."""
+    sems = ctx.run.__dict__.setdefault("_dnsbl_sems", {})
+    if z.key not in sems:
+        sems[z.key] = asyncio.Semaphore(PER_ZONE_CONCURRENCY)
+    return sems[z.key]
+
+
 @dataclass
 class Listing:
     zone: str
@@ -203,7 +215,7 @@ async def health(ctx: Ctx, dns_: DNS) -> dict[str, tuple[bool, str]]:
             if z.kind == "ip" and z.ipv4:
                 neg = await dns_.query(query_name(ctx, z, "127.0.0.1"), "A")
                 state = classify(z, neg.records)
-                if state in ("listed", "score"):
+                if state == "listed" or (state == "score" and not z.score):
                     return z.key, (False, "lists 127.0.0.1 (answers for everything)")
                 if state == "refused":
                     return z.key, (False, f"refuses queries from this resolver ({', '.join(neg.records)})")
@@ -254,6 +266,11 @@ async def run(ctx: Ctx) -> CheckResult:
         if is_public_ip(ip) and ip not in [i for i, _ in ips]:
             ips.append((ip, "SPF"))
     ips = ips[:24]
+    relays: dict[str, str] = {}  # third-party relay address -> host named in SPF
+    for r in spf.get("relay_ips") or []:
+        if is_public_ip(r["ip"]) and r["ip"] not in [i for i, _ in ips] and len(relays) < 8:
+            relays[r["ip"]] = r["host"]
+    ips += [(ip, "relay") for ip in relays]
     domains = [ctx.domain]
     if org_domain(ctx.domain) != ctx.domain:
         domains.append(org_domain(ctx.domain))
@@ -271,7 +288,15 @@ async def run(ctx: Ctx) -> CheckResult:
 
     async def look(z: Zone, target: str, role: str):
         name = query_name(ctx, z, target)
-        a = await dns_.query(name, "A")
+        async with _zone_sem(ctx, z):
+            a = await dns_.query(name, "A")
+            # Slow or rate-limiting lists: try again, spaced out, bypassing
+            # the cached failure.
+            for delay in RETRY_DELAYS:
+                if not a.failed:
+                    break
+                await asyncio.sleep(delay)
+                a = await dns_.query(name, "A", fresh=True)
         state = "error" if a.failed else classify(z, a.records)
         reason = ""
         if state == "listed":
@@ -285,16 +310,28 @@ async def run(ctx: Ctx) -> CheckResult:
 
     for z, target, role, state, codes, reason in results:
         if state == "listed":
-            listings.append({"zone": z.name, "zone_key": z.key, "target": target, "role": role,
-                             "codes": codes, "reason": reason, "delist": z.homepage})
-            what = f"{role} address {target}" if z.kind == "ip" else f"domain {target}"
+            listing = {"zone": z.name, "zone_key": z.key, "target": target, "role": role,
+                       "codes": codes, "reason": reason, "delist": z.homepage}
             sev = z.severity
             if z.soft and all(code in z.soft for code in codes if code.startswith("127.")):
                 sev = "WARN" if sev == "FAIL" else sev
             policy = " (policy list: address not meant to send mail directly)" if z.key.startswith("spamhaus_zen") \
                 and sev == "WARN" else ""
-            c.add(f"listed_{z.key}", Status(sev), f"{what} is listed on {z.name}{policy}",
-                  (reason + " " if reason else "") + (f"Lookup/delist: {z.homepage}" if z.homepage else ""))
+            detail = (reason + " " if reason else "") + (f"Lookup/delist: {z.homepage}" if z.homepage else "")
+            if role == "relay":
+                host = relays.get(target, "")
+                listing["relay_host"] = host
+                # Someone else's (often shared) relay: it still affects delivery
+                # of this domain's mail, but only its operator can delist it.
+                sev = {"FAIL": "WARN", "WARN": "INFO"}.get(sev, sev)
+                c.add(f"relay_listed_{z.key}", Status(sev),
+                      f"Third-party relay {target} ({host}, named in SPF) is listed on {z.name}{policy}",
+                      "This is the provider's infrastructure, often shared with other customers; only "
+                      "the provider can delist it. " + detail)
+            else:
+                what = f"{role} address {target}" if z.kind == "ip" else f"domain {target}"
+                c.add(f"listed_{z.key}", Status(sev), f"{what} is listed on {z.name}{policy}", detail)
+            listings.append(listing)
         elif state == "score":
             val = score_value(codes)
             if val is not None:
@@ -317,12 +354,18 @@ async def run(ctx: Ctx) -> CheckResult:
             if z.name in names:
                 hp_[z.key] = (False, "refused queries during the run")
     if errors:
-        c.error("lookup_errors", f"Lookups failed for: {', '.join(sorted(set(errors)))}")
+        names = sorted(set(errors))
+        c.error("lookup_errors", f"Lookups failed for: {', '.join(names)} (after retries); not used for the "
+                "rest of the run", "The list is slow, rate-limiting this resolver, or down.")
+        hp_ = ctx.run.dnsbl_health or {}
+        for z in usable:
+            if z.name in names:
+                hp_[z.key] = (False, "lookups failed during the run")
     if not listings:
         c.ok("clean", f"Not listed: {len(ips)} address(es) and {len(domains)} domain(s) checked against "
              f"{len(usable)} blocklists")
     c.data.update(
-        addresses_checked=[{"ip": i, "role": r} for i, r in ips],
+        addresses_checked=[{"ip": i, "role": r, **({"host": relays[i]} if r == "relay" else {})} for i, r in ips],
         domains_checked=domains,
         zones_used=[z.name for z in usable],
         zones_unavailable=unusable,

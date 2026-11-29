@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import socket
 import ssl
 import time
 
@@ -123,8 +124,13 @@ async def egress_ok(ctx: Ctx) -> tuple[bool, str]:
             if not canary:
                 run.smtp_egress = (True, "not tested")
             else:
+                # IPv4, like the MX probes: a host with an IPv6 address but no
+                # working IPv6 route would otherwise hang on the IPv6 address.
+                family = 0 if ctx.settings.ipv6 else socket.AF_INET
                 try:
-                    _, w = await asyncio.wait_for(asyncio.open_connection(canary, ctx.settings.smtp_port), 10)
+                    _, w = await asyncio.wait_for(
+                        asyncio.open_connection(canary, ctx.settings.smtp_port, family=family,
+                                                happy_eyeballs_delay=0.25), 10)
                     w.close()
                     run.smtp_egress = (True, f"reached {canary}:25")
                 except Exception as e:  # noqa: BLE001
@@ -245,12 +251,8 @@ async def run(ctx: Ctx) -> CheckResult:
         return c.skip("domain receives no mail")
     if not s.smtp or s.passive:
         return c.skip("SMTP probes switched off" + (" (--passive)" if s.passive else ""))
-    ok, why = await egress_ok(ctx)
-    if not ok:
-        c.error("egress_blocked", "Outbound port 25 appears blocked from this host; SMTP and relay tests "
-                "could not run", why)
-        c.confidence = "low"
-        return c
+    # The port-25 test only explains failures; it never stops the probes.
+    egress, why = await egress_ok(ctx)
 
     mx = ctx.data("mx")
     hosts = (mx.get("hosts") or [])[: s.max_mx]
@@ -274,6 +276,14 @@ async def run(ctx: Ctx) -> CheckResult:
 
     reachable = [r for r in results if r.get("banner_code") == 220]
     unreachable = [r for r in results if not r["connected"]]
+    if not egress and len(unreachable) == len(results):
+        # Nothing answered, and neither did the test host: the problem is most
+        # likely on this side, so don't blame the domain's servers.
+        c.error("egress_blocked", "No connection on port 25 to the MX hosts or to the port-25 test host; "
+                "outbound port 25 is probably blocked from this host, so SMTP results are unavailable",
+                f"{why}. MX attempts: " + "; ".join(f"{r['host']}: {r.get('error')}" for r in results))
+        c.confidence = "low"
+        return c
     for r in unreachable:
         c.warn("unreachable", f"{r['host']} ({r['ip']}): {r.get('error')}")
     if unreachable and len(unreachable) == len(results):

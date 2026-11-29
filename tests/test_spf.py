@@ -102,3 +102,15 @@ def test_lookup_failure_is_error_not_fail():
 def test_effective_all_helper():
     node = spf.Node("x", "root", record="v=spf1 ~all")
     assert effective_all(node) == "~"
+
+
+def test_a_terms_outside_the_domain_are_third_party_relays():
+    recs = {"example.com": "v=spf1 a:mail.example.com a:relay.provider.test mx -all"}
+    extra = {"mail.example.com": {"A": ["8.8.4.4"]}, "relay.provider.test": {"A": ["1.1.1.1"]},
+             "mx.provider.test": {"A": ["9.9.9.9"]}}
+    zone = spf_zone(recs, extra)
+    zone["example.com"]["MX"] = ["10 mx.provider.test"]
+    c = run(spf.run(make_ctx(zone)))
+    assert c.data["own_ips"] == ["8.8.4.4"]
+    assert {r["ip"]: r["host"] for r in c.data["relay_ips"]} == {"1.1.1.1": "relay.provider.test",
+                                                                "9.9.9.9": "mx.provider.test"}

@@ -257,9 +257,10 @@ class DNS:
     def nameservers(self) -> list[str]:
         return list(getattr(self.backend, "nameservers", []))
 
-    async def query(self, name: str, rdtype: str) -> Answer:
+    async def query(self, name: str, rdtype: str, fresh: bool = False) -> Answer:
+        """Cached lookup; ``fresh`` asks again and replaces the cached answer."""
         key = (norm_name(name), rdtype.upper())
-        fut = self._cache.get(key)
+        fut = None if fresh else self._cache.get(key)
         if fut is None:
             fut = asyncio.ensure_future(self._do(key[0], key[1]))
             self._cache[key] = fut

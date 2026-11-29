@@ -115,12 +115,35 @@ def test_no_starttls_and_vrfy(cert_files, monkeypatch):
     assert status_of(c, "vrfy") == "WARN"
 
 
-def test_egress_blocked_is_error(monkeypatch):
+def test_nothing_reachable_and_test_host_down_is_error_not_fail(monkeypatch):
+    monkeypatch.setattr(smtp, "is_public_ip", lambda ip: True)
+
     async def go():
-        ctx = make_ctx({}, smtp=True, smtp_canary="127.0.0.1", smtp_port=1)
+        ctx = make_ctx({}, smtp=True, smtp_canary="127.0.0.1", smtp_port=1, smtp_timeout=3)
         ctx.report.mail_profile = "active"
-        ctx.check("mx").data.update(hosts=["mx.example.com"], host_ips={"mx.example.com": ["192.0.2.1"]})
+        ctx.check("mx").data.update(hosts=["mx.example.com"], host_ips={"mx.example.com": ["127.0.0.1"]})
         return await smtp.run(ctx)
 
     c = asyncio.run(go())
     assert status_of(c, "egress_blocked") == "ERROR"
+    assert status_of(c, "all_unreachable") is None  # the domain is not blamed
+
+
+def test_failed_port25_test_does_not_stop_the_probes(cert_files, monkeypatch):
+    monkeypatch.setattr(smtp, "is_public_ip", lambda ip: True)
+
+    async def go():
+        server = await asyncio.start_server(make_server(cert_files), "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        ctx = make_ctx({}, smtp=True, smtp_port=port, smtp_canary="unreachable-canary.invalid", smtp_timeout=5)
+        ctx.report.mail_profile = "active"
+        ctx.check("mx").data.update(hosts=["mx.example.com"], host_ips={"mx.example.com": ["127.0.0.1"]})
+        async with server:
+            return await smtp.run(ctx)
+
+    c = asyncio.run(go())
+    assert ctx_ok(c)
+
+
+def ctx_ok(c):
+    return c.data["hosts"][0]["banner_code"] == 220 and status_of(c, "egress_blocked") is None
