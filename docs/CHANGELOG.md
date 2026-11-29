@@ -5,6 +5,17 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.16 — 2026-11-29
+
+Improvement from testing domains in NAICS sector 54 (professional services).
+
+### Changed
+- **A truncated DKIM key is reported as truncated.** When `p=` decodes to
+  fewer bytes than its own encoding declares, the finding says so ("declares
+  162 bytes but only 139 are present"); this is usually a long TXT record
+  that lost part of its text. It previously said only that `p=` does not
+  decode to a public key.
+
 ## 0.2.15 — 2026-11-29
 
 Fix from testing domains in NAICS sector 53 (real estate).

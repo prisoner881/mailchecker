@@ -273,3 +273,9 @@ def test_duplicate_selector_records_same_vs_different_keys():
     ctx = make_ctx(diff, dkim_selectors=["s1"], dkim_brute=False)
     ctx.report.sends_mail = True
     assert status_of(run(dkim.run(ctx)), "multiple_records") == "FAIL"
+
+
+def test_truncated_key_is_named():
+    truncated = P1024[:186]  # cut short, as seen in the wild
+    msgs = [m for st, i, m in analyze_key(f"v=DKIM1; k=rsa; p={truncated}")["issues"] if i == "bad_key"]
+    assert msgs and "truncated" in msgs[0]

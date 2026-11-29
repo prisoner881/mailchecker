@@ -178,7 +178,12 @@ def analyze_key(record: str) -> dict:
             issues.append(("WARN", "pkcs1", "key is bare PKCS#1 RSAPublicKey; RFC 6376 requires "
                            "SubjectPublicKeyInfo and some verifiers reject it"))
     if key is None:
-        issues.append(("FAIL", "bad_key", "p= does not decode to a public key"))
+        declared = _der_length(der)
+        if declared and declared > len(der):
+            issues.append(("FAIL", "bad_key", f"p= is truncated: the key declares {declared} bytes but only "
+                           f"{len(der)} are present (often a long TXT record that lost part of its text)"))
+        else:
+            issues.append(("FAIL", "bad_key", "p= does not decode to a public key"))
         return info
     if isinstance(key, rsa.RSAPublicKey):
         bits = key.key_size
@@ -199,6 +204,19 @@ def analyze_key(record: str) -> dict:
     else:
         issues.append(("FAIL", "key_type", f"unsupported public key type {type(key).__name__}"))
     return info
+
+
+def _der_length(der: bytes) -> int | None:
+    """Total length an ASN.1 DER SEQUENCE declares for itself, or None."""
+    if len(der) < 2 or der[0] != 0x30:
+        return None
+    first = der[1]
+    if first < 0x80:
+        return 2 + first
+    n = first & 0x7F
+    if n == 0 or n > 4 or len(der) < 2 + n:
+        return None
+    return 2 + n + int.from_bytes(der[2:2 + n], "big")
 
 
 def _load_pkcs1(der: bytes):
