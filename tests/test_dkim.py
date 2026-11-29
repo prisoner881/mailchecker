@@ -238,3 +238,14 @@ def test_cname_entered_as_txt_is_named():
     c = run(dkim.run(ctx))
     f = next(x for x in c.findings if x.id == "dkim.not_a_key")
     assert "a CNAME was entered as TXT" in f.message and "sendgrid.net" in f.message
+
+
+def test_mistyped_cname_target_is_diagnosed():
+    zone = {"s1.domainkey.u1.wl1.sendgrid.net": {"TXT": [f"k=rsa; p={P2048}"]}, "sendgrid.net": {"NS": ["ns.test"]}}
+    ctx = make_ctx(zone, cnames={"s1._domainkey.example.com": "s1._domainkey.u1.wl1.sendgrid.net"},
+                   dkim_selectors=["s1"], dkim_brute=False)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    f = next(x for x in c.findings if x.id == "dkim.dangling_cname")
+    assert "looks mistyped: s1.domainkey.u1.wl1.sendgrid.net exists" in f.message
+    assert c.data["dangling"][0]["suggested_target"] == "s1.domainkey.u1.wl1.sendgrid.net"

@@ -260,6 +260,21 @@ async def _ct_selectors(ctx: Ctx) -> tuple[list[str], bool]:
     return sels, ok
 
 
+async def _typo_fix(ctx: Ctx, target: str) -> str:
+    """A likely intended CNAME target when the given one does not exist: the
+    '._domainkey.' / '.domainkey.' mix-up (some services use the form without
+    the underscore). Returns it if it holds a DKIM key, else ""."""
+    t = target.rstrip(".")
+    if "._domainkey." in t:
+        alt = t.replace("._domainkey.", ".domainkey.", 1)
+    elif ".domainkey." in t:
+        alt = t.replace(".domainkey.", "._domainkey.", 1)
+    else:
+        return ""
+    ans = await ctx.dns.txt(alt)
+    return alt if any(looks_like_dkim(r) for r in ans.records) else ""
+
+
 async def _lookup_selector(ctx: Ctx, selector: str) -> dict:
     name = f"{selector}.{DOMAINKEY}.{ctx.domain}"
     ans = await ctx.dns.txt(name)
@@ -406,7 +421,14 @@ async def run(ctx: Ctx) -> CheckResult:
                    f"{target_org} is not registered",
                    "Anyone who registers that domain can publish a key and sign mail as this domain.")
         else:
+            fixed = await _typo_fix(ctx, d["cname"])
             hosted = providers.cloud_tenant_from_cname(d["cname"])
+            if fixed:
+                d["suggested_target"] = fixed
+                c.warn("dangling_cname", f"Selector {d['selector']} is a CNAME to {d['cname']}, which does not exist; "
+                       f"the target looks mistyped: {fixed} exists and holds the key",
+                       "Mail signed with this selector fails DKIM until the CNAME is corrected.")
+                continue
             if hosted:
                 detail = ("The hosted mailbox service alternates between selector1 and selector2 when it rotates "
                           "keys. Mail is unaffected while the other selector signs, but a rotation onto this one "
@@ -537,7 +559,8 @@ async def run(ctx: Ctx) -> CheckResult:
         services_considered=[providers.BY_KEY[k].label for k in service_keys if k in providers.BY_KEY],
         verification_records=verified,
         cloud_tenant=tenant or None,
-        dangling=[{"selector": d["selector"], "cname": d["cname"], "target_registered": d.get("target_registered")}
+        dangling=[{"selector": d["selector"], "cname": d["cname"], "target_registered": d.get("target_registered"),
+                   "suggested_target": d.get("suggested_target")}
                   for d in dangling],
     )
     return c

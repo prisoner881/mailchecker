@@ -5,6 +5,18 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.11 — 2026-11-29
+
+Improvement from testing domains in NAICS sectors 44–45 (retail).
+
+### Added
+- **Mistyped DKIM CNAME targets are diagnosed.** When a selector's CNAME
+  target doesn't exist but its `._domainkey.` / `.domainkey.` variant holds
+  the key, the finding names the intended target (`suggested_target` in the
+  data). Seen as `s1._domainkey.u….sendgrid.net` written for SendGrid's
+  `s1.domainkey.u…` hosts, which leaves the domain's SendGrid mail failing
+  DKIM.
+
 ## 0.2.10 — 2026-11-29
 
 Fix from testing domains in NAICS sector 42 (wholesale trade).
