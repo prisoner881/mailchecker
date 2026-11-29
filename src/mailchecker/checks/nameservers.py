@@ -119,6 +119,20 @@ async def run(ctx: Ctx) -> CheckResult:
 
     soa_ans = await ctx.dns.query(zone, "SOA")
     soa = _soa_fields(soa_ans.records[0]) if soa_ans.ok else None
+    if soa_ans.ok:
+        # Names that don't exist must get NXDOMAIN. Some servers (often behind
+        # security appliances) never answer instead, so every lookup of an
+        # optional mail record (MTA-STS, TLS-RPT, DKIM selectors) times out.
+        import secrets
+
+        probe = await ctx.dns.query(f"mc-nx-{secrets.token_hex(5)}.{zone}", "TXT")
+        c.data["nonexistent_name_answer"] = probe.rcode
+        if probe.failed:
+            c.warn("nonexistent_unanswered", f"The nameservers do not answer for names that don't exist in {zone} "
+                   f"({probe.rcode} instead of NXDOMAIN)",
+                   "Receivers' lookups of optional mail records (MTA-STS, TLS-RPT, DKIM selectors) then time out, "
+                   "delaying mail and causing temporary errors; other checks here may show lookup ERRORs for the "
+                   "same reason.")
     if soa:
         c.data["soa"] = soa
         soa_findings(c, soa)

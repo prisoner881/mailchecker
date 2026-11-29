@@ -99,3 +99,21 @@ def test_internal_soa_primary_name():
         f = next(x for x in c.findings if x.id == "nameservers.soa_internal_name")
         assert f.status.value == "INFO" and why in f.message and mname in f.message
         assert status_of(c, "primary_not_in_ns") is None  # not double-reported
+
+
+def test_nameservers_that_drop_queries_for_missing_names():
+    class Dropper(type(make_ctx({}).dns.backend)):
+        async def resolve(self, name, rdtype):
+            from mailchecker.dns import TIMEOUT, Answer
+
+            ans = await super().resolve(name, rdtype)
+            return Answer(name, rdtype, TIMEOUT) if ans.nxdomain else ans
+
+    zone = {"example.com": {"SOA": ["ns1.example.com h.example.com 2026010101 7200 900 1209600 3600"],
+                            "NS": ["ns1.example.com"]}, "ns1.example.com": {"A": ["8.8.8.8"]}}
+    ctx = make_ctx(zone)
+    ctx.dns.backend = Dropper(zone)
+    c = run(nameservers.run(ctx))
+    assert status_of(c, "nonexistent_unanswered") == "WARN"
+    c = run(nameservers.run(make_ctx(zone)))
+    assert status_of(c, "nonexistent_unanswered") is None

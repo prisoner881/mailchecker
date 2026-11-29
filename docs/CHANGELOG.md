@@ -5,6 +5,18 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.14 — 2026-11-29
+
+Improvement from testing domains in NAICS sector 52 (finance and insurance).
+
+### Added
+- **Nameservers that don't answer for missing names**
+  (`nameservers.nonexistent_unanswered`, WARN). A random name in the zone is
+  queried; it must get NXDOMAIN. One domain's nameservers time out instead,
+  so every receiver lookup of an optional mail record (MTA-STS, TLS-RPT, DKIM
+  selectors) hangs, delaying mail and causing temporary errors. Previously
+  only the resulting lookup ERRORs appeared, with no explanation.
+
 ## 0.2.13 — 2026-11-29
 
 Fix from testing domains in NAICS sector 51 (information).
