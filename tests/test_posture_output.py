@@ -52,7 +52,7 @@ def test_json_document():
     buf = io.StringIO()
     jsonout.write(buf, [sample_report()])
     doc = json.loads(buf.getvalue())
-    assert doc["tool"] == "mailchecker 0.2.17"
+    assert doc["tool"] == "mailchecker 0.2.18"
     d = doc["domains"][0]
     assert d["overall_status"] == "FAIL" and d["checks"]["spf"]["findings"][0]["id"] == "spf.x"
 

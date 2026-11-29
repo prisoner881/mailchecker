@@ -9,16 +9,32 @@ log = logging.getLogger(__name__)
 RDAP_BASE = "https://rdap.org"
 
 
+async def fetch_status(http, path: str) -> tuple[dict[str, Any] | None, str]:
+    """(object, status): status is "ok", "not_found" (no RDAP data for it) or
+    "error" (the lookup failed, even after one retry)."""
+    import asyncio
+
+    last = "error"
+    for attempt in range(2):
+        try:
+            r = await http.client.get(f"{RDAP_BASE}/{path}", follow_redirects=True, timeout=12,
+                                      headers={"accept": "application/rdap+json, application/json"})
+            if r.status_code == 200:
+                return r.json(), "ok"
+            if r.status_code in (404, 400, 501):
+                return None, "not_found"
+            last = f"HTTP {r.status_code}"  # 429/5xx: worth one more try
+        except Exception as e:  # noqa: BLE001
+            log.debug("RDAP %s failed: %s", path, e)
+            last = type(e).__name__
+        if attempt == 0:
+            await asyncio.sleep(1.0)
+    return None, f"error ({last})"
+
+
 async def fetch(http, path: str) -> dict[str, Any] | None:
-    try:
-        r = await http.client.get(f"{RDAP_BASE}/{path}", follow_redirects=True, timeout=12,
-                                  headers={"accept": "application/rdap+json, application/json"})
-        if r.status_code != 200:
-            return None
-        return r.json()
-    except Exception as e:  # noqa: BLE001
-        log.debug("RDAP %s failed: %s", path, e)
-        return None
+    obj, _ = await fetch_status(http, path)
+    return obj
 
 
 def _vcard_fn(entity: dict) -> str:

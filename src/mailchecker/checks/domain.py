@@ -60,7 +60,7 @@ async def registration(ctx: Ctx) -> None:
     statuses: list[str] = []
     expires = None
     source = ""
-    obj = await rdap.fetch(ctx.http, f"domain/{reg}") if ctx.settings.rdap else None
+    obj, rdap_status = await rdap.fetch_status(ctx.http, f"domain/{reg}") if ctx.settings.rdap else (None, "off")
     if obj:
         source = "rdap"
         statuses = [s.lower() for s in obj.get("status") or []]
@@ -77,6 +77,11 @@ async def registration(ctx: Ctx) -> None:
             source = f"whois ({info['server']})"
             statuses = info.get("statuses") or []
             expires = info.get("expires")
+    if not source and rdap_status.startswith("error"):
+        c.error("registration_lookup", f"Registration data for {reg} could not be retrieved: the RDAP lookup "
+                f"failed after a retry ({rdap_status[7:-1]})" + (" and WHOIS gave nothing" if ctx.settings.whois
+                                                              else ""), "Expiry and holds were not checked.")
+        return
     if not source:
         how = "RDAP or WHOIS" if ctx.settings.whois else "RDAP"
         c.info("rdap_unavailable", f"No registration data for {reg} from {how}",

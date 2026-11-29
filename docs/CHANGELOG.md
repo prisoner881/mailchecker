@@ -5,6 +5,19 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.18 — 2026-11-29
+
+Fix found while re-running the earlier NAICS batches on 0.2.17.
+
+### Fixed
+- **A transient RDAP failure silently skipped the domain's registration
+  checks.** It was reported as "no registration data (registry may not offer
+  RDAP)". RDAP lookups that time out, hit a rate limit or get a server error
+  are now retried once. If the lookup still fails and WHOIS gives nothing,
+  the domain check reports an ERROR (`domain.registration_lookup`) saying
+  expiry and holds were not checked. A genuine "no RDAP data" answer (404)
+  remains an INFO.
+
 ## 0.2.17 — 2026-11-29
 
 Improvement from testing domains in NAICS sector 61 (education).

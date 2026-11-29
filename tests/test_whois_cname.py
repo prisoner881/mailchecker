@@ -117,3 +117,33 @@ def test_nameservers_that_drop_queries_for_missing_names():
     assert status_of(c, "nonexistent_unanswered") == "WARN"
     c = run(nameservers.run(make_ctx(zone)))
     assert status_of(c, "nonexistent_unanswered") is None
+
+
+def test_rdap_is_retried_and_a_failure_is_an_error(monkeypatch):
+    import httpx
+    import respx
+
+    import mailchecker.rdap as rdap_mod
+
+    async def no_sleep(*a, **k):
+        return None
+
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
+    with respx.mock:
+        route = respx.get("https://rdap.org/domain/example.com").mock(
+            side_effect=[httpx.ReadTimeout("slow"), httpx.Response(200, json={"events": [
+                {"eventAction": "expiration", "eventDate": "2030-01-01T00:00:00Z"}], "status": []})])
+        ctx = make_ctx({}, rdap=True, whois=False)
+        asyncio.run(domain.registration(ctx))
+        assert route.call_count == 2 and status_of(ctx.check("domain"), "expiry") == "PASS"
+    with respx.mock:
+        respx.get("https://rdap.org/domain/example.com").mock(side_effect=httpx.ReadTimeout("slow"))
+        ctx = make_ctx({}, rdap=True, whois=False)
+        asyncio.run(domain.registration(ctx))
+        assert status_of(ctx.check("domain"), "registration_lookup") == "ERROR"
+    with respx.mock:
+        respx.get("https://rdap.org/domain/example.com").mock(return_value=httpx.Response(404))
+        ctx = make_ctx({}, rdap=True, whois=False)
+        asyncio.run(domain.registration(ctx))
+        assert status_of(ctx.check("domain"), "rdap_unavailable") == "INFO"
+    assert rdap_mod.RDAP_BASE
