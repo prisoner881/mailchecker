@@ -289,3 +289,26 @@ def test_failed_selector_lookups_are_reported():
     f = next(x for x in c.findings if x.id == "dkim.lookups_failed")
     assert f.status.value == "INFO" and "s2" in f.detail and c.confidence == "medium"
     assert c.data["selector_lookups_failed"] == ["s2"]
+
+
+def test_inconsistent_answers_for_missing_names_are_recognized():
+    class Flipper(type(make_ctx({}).dns.backend)):
+        n = 0
+
+        async def resolve(self, name, rdtype):
+            from mailchecker.dns import NOERROR, Answer
+
+            ans = await super().resolve(name, rdtype)
+            if ans.nxdomain and name.startswith("mc-"):
+                Flipper.n += 1
+                if Flipper.n % 2 == 0:  # every other server answers NOERROR
+                    return Answer(name, rdtype, NOERROR)
+            return ans
+
+    ctx = make_ctx({}, dkim_brute=False)
+    ctx.dns.backend = Flipper({})
+    ctx.report.sends_mail = True
+    ctx.report.mail_profile = "active"
+    c = run(dkim.run(ctx))
+    assert status_of(c, "noerror_inconsistent") == "INFO"
+    assert c.data["domainkey_node"] == "unreliable" and status_of(c, "none") is None

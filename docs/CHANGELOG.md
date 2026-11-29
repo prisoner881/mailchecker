@@ -5,6 +5,16 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.21 — 2026-11-29
+
+### Fixed
+- **The check for nameservers that answer "exists" for missing names gave
+  different verdicts from run to run** on domains whose nameservers disagree
+  with each other. It relied on a single random selector. Two are now
+  queried. Nameservers that answer one with NXDOMAIN and the other with
+  NOERROR are reported as inconsistent (`dkim.noerror_inconsistent`), and the
+  `_domainkey` inference is marked unreliable in both cases.
+
 ## 0.2.20 — 2026-11-29
 
 Fixes from a 100-domain run on a network where the direct nameserver tests

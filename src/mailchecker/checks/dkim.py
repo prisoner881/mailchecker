@@ -322,24 +322,32 @@ async def run(ctx: Ctx) -> CheckResult:
     if legacy:
         c.info("legacy_policy", f"Obsolete DomainKeys policy record at {base} (ignored by receivers)", legacy[0])
 
-    # 2. Wildcard probe.
-    probe = f"mc-{secrets.token_hex(6)}"
-    wc = await _lookup_selector(ctx, probe)
-    wildcard_records = set(wc["records"])
-    wildcard_other = set(wc["other"])  # a wildcard TXT that is not a DKIM key (e.g. an SPF record)
-    wildcard_cname = wc["cname"]
+    # 2. Wildcard probe: two random selectors, so that nameservers which answer
+    # missing names inconsistently are recognized rather than judged on one reply.
+    wcs = await asyncio.gather(*(_lookup_selector(ctx, f"mc-{secrets.token_hex(6)}") for _ in range(2)))
+    wildcard_records = {r for w in wcs for r in w["records"]}
+    wildcard_other = {r for w in wcs for r in w["other"]}  # a wildcard TXT that is not a DKIM key (e.g. SPF)
+    wildcard_cname = next((w["cname"] for w in wcs if w["cname"]), "")
+    empty_noerror = [w for w in wcs if w["rcode"] == "NOERROR" and not (w["records"] or w["other"] or w["cname"])]
+    nx = [w for w in wcs if w["rcode"] == "NXDOMAIN" and not w["cname"]]
     if wildcard_records or wildcard_cname or wildcard_other:
         what = " (CNAME to " + wildcard_cname + ")" if wildcard_cname else (
             " (a TXT record that is not a DKIM key)" if wildcard_other and not wildcard_records else "")
         c.info("wildcard", f"Wildcard at *.{base}{what}; any selector appears to exist, so matches equal to the "
                "wildcard are discounted", next(iter(wildcard_other))[:120] if wildcard_other else "")
-    elif wc["rcode"] == "NOERROR":
-        # A random name that should not exist "exists" (with no records): the
+    elif empty_noerror and nx:
+        # One random name "exists", the other doesn't: the nameservers disagree.
+        node_state = "unreliable"
+        c.info("noerror_inconsistent", f"The nameservers answer inconsistently for names under {base} that don't "
+               "exist (NXDOMAIN for one random selector, NOERROR for another)", "Likely nameservers that disagree "
+               "with each other; whether any DKIM keys exist cannot be inferred from the _domainkey name.")
+    elif empty_noerror:
+        # Random names that should not exist "exist" (with no records): the
         # nameservers answer NOERROR for missing names, or a wildcard of another
         # type covers them. Either way _domainkey's existence proves nothing.
         node_state = "unreliable"
         c.info("noerror_everything", f"The nameservers answer as if every name under {base} exists (NOERROR for "
-               "a random selector)", "Non-standard behaviour or a wildcard of another record type; whether any "
+               "random selectors)", "Non-standard behaviour or a wildcard of another record type; whether any "
                "DKIM keys exist cannot be inferred from the _domainkey name.")
 
     # 3. Candidates.
