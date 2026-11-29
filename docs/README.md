@@ -87,7 +87,7 @@ DNS offers no way to list a domain's DKIM selectors. A key can only be found by 
 3. **Candidates, each recorded with where it came from:**
    * selectors you supply (`-s`, or `MAILCHECKER_DKIM_SELECTORS`);
    * selectors used by the services the domain is seen to use. About 30 hosted mailbox, security-gateway and bulk-sending services are recognized. They are identified from MX host names, the network owner of MX addresses (RDAP), every SPF include in the full tree, apex verification TXT records, and the target of a wildcard CNAME;
-   * account-specific selectors derived from SPF includes that embed an account ID. For example, an include of `12345.spf08.hubspotemail.net` gives `hs1-12345` and `hs2-12345`;
+   * account-specific selectors derived from SPF includes that embed an account ID. For example, a marketing platform's include of the form `12345.spf08.<platform domain>` gives `hs1-12345` and `hs2-12345`;
    * selectors named after the organization: its domain label (`example`), plus variants with digits, the year, or `dkim`/`mail`;
    * selector names found in Certificate Transparency logs (optional, `--dkim-ct`; rarely productive, because certificates can't name `_domainkey` hosts);
    * generated date-style selectors (`2026`, `202611`, `s2026`, …);
@@ -95,9 +95,9 @@ DNS offers no way to list a domain's DKIM selectors. A key can only be found by 
 4. **Every candidate is looked up**, with CNAMEs followed. Lookups that still fail after retries are listed (`dkim.lookups_failed`), and confidence drops to medium, since keys under those selectors may have been missed. A CNAME to a name that doesn't exist is reported. If the target's domain isn't registered at all, that is flagged as a takeover risk: anyone who registers that domain could sign mail as yours.
 5. **Every key is parsed for real** (exact modulus size, not an estimate from the record length).
 
-Each key is attributed to a service. `hosted_by` comes from its CNAME target, which is reliable. When there's no CNAME, `likely_service` is filled in when exactly one detected service uses that selector name; it's shown with a `?` in the console and CSV, for example `m1 (rsa 1024, Marketo?)`. `found_via` records only which hint caused the lookup. It is not an attribution: Atlassian and SendGrid both use `s1`/`s2`, and the CNAME tells them apart. The result also reports the hosted-mailbox tenant name when a cloud office suite's DKIM delegation reveals it.
+Each key is attributed to a service. `hosted_by` comes from its CNAME target, which is reliable. When there's no CNAME, `likely_service` is filled in when exactly one detected service uses that selector name; it's shown with a `?` in the console and CSV, for example `m1 (rsa 1024, <service>?)`. `found_via` records only which hint caused the lookup. It is not an attribution: two different services can both use `s1`/`s2`, and the CNAME tells them apart. The result also reports the hosted-mailbox tenant name when a cloud office suite's DKIM delegation reveals it.
 
-Some services sign with random per-domain selectors that no DNS-only method can guess (Amazon SES, Postmark). When one of them is detected but none of its keys is found, the report says so (`dkim.random_selectors`). Pass those selectors with `-s`; the `s=` value in a DKIM-Signature header of a message sent through the service gives them.
+Some services sign with random per-domain selectors that no DNS-only method can guess (some cloud and transactional sending services). When one of them is detected but none of its keys is found, the report says so (`dkim.random_selectors`). Pass those selectors with `-s`; the `s=` value in a DKIM-Signature header of a message sent through the service gives them.
 
 Missing DKIM is a `FAIL` only for a domain that sends mail. It is fine when the domain sends nothing: no MX or a null MX, or an SPF record that authorizes nobody (`v=spf1 -all`) on a receive-only domain. It is INFO when the domain has no MX and no SPF senders, so nothing suggests it sends mail.
 

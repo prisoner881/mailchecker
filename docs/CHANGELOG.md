@@ -49,7 +49,7 @@ and WHOIS could run.
   multi-provider setup (for example two hosted DNS services), separate serials
   are normal and reported as INFO (`nameservers.serials_per_provider`). A
   mismatch among one provider's servers is still a WARN.
-- **WHOIS expiry dates in the EDUCAUSE (.edu) format were not read**
+- **WHOIS expiry dates in the .edu registry's format were not read**
   (`Domain expires:`), so .edu domains got no registration data.
 
 ### Changed
@@ -71,7 +71,7 @@ Found while re-running all NAICS batches on 0.2.18.
   fail after retries. DKIM confidence drops to medium, since a key under one
   of those selectors may have been missed. Previously a failed lookup looked
   the same as a selector that doesn't exist.
-- **SMTP2GO is recognized** (`smtp2go.net` DKIM CNAME targets, `smtp2go.com`
+- **One more bulk-sending service is recognized** (its DKIM CNAME targets and
   SPF include).
 
 ## 0.2.18 — 2026-11-29
@@ -164,9 +164,9 @@ Improvement from testing domains in NAICS sectors 44–45 (retail).
 - **Mistyped DKIM CNAME targets are diagnosed.** When a selector's CNAME
   target doesn't exist but its `._domainkey.` / `.domainkey.` variant holds
   the key, the finding names the intended target (`suggested_target` in the
-  data). Seen as `s1._domainkey.u….sendgrid.net` written for SendGrid's
-  `s1.domainkey.u…` hosts, which leaves the domain's SendGrid mail failing
-  DKIM.
+  data). Seen as `s1._domainkey.u…` written for a bulk-sending service's
+  `s1.domainkey.u…` hosts, which leaves the domain's mail through that service
+  failing DKIM.
 
 ## 0.2.10 — 2026-11-29
 
@@ -185,9 +185,8 @@ Fix from testing domains in NAICS sector 42 (wholesale trade).
 Improvements from testing domains in NAICS sectors 31–33 (manufacturing).
 
 ### Added
-- **Microsoft 365 GCC High** (US government cloud) is recognized:
-  `mail.protection.office365.us` MX hosts, `spf.protection.office365.us`, and
-  `onmicrosoft.us` DKIM delegations, including tenant-name extraction.
+- **A major cloud office suite's US government cloud is recognized:** its MX
+  hosts, SPF include and DKIM delegations, including tenant-name extraction.
 
 ### Changed
 - Reverse-DNS findings for an implicit-MX domain's fallback address (its
@@ -203,7 +202,7 @@ Improvements from testing domains in NAICS sector 23 (construction).
   message, e.g. "(certificate has expired)".
 - A DKIM selector whose TXT record holds a host name is reported as what it
   almost always is: a CNAME entered as TXT, leaving the selector with no key.
-- Proofpoint is also recognized from `gpphosted.com` MX hosts and SPF includes.
+- A security gateway provider is also recognized from a second MX/SPF domain it uses.
 
 ## 0.2.7 — 2026-11-29
 
@@ -225,9 +224,9 @@ Fixes from testing domains in NAICS sector 21 (mining, oil and gas).
 ### Fixed
 - **A web server reported as the inbound mail service.** For a domain with
   no MX, its web server on a cloud network was reported as "Inbound mail
-  handled by: Amazon SES". Two causes:
-  - The Amazon SES MX pattern matched any `amazonaws.com` host; it now
-    matches only SES inbound servers (`inbound-smtp.<region>.amazonaws.com`).
+  handled by" a cloud provider's sending service. Two causes:
+  - That service's MX pattern matched any host on the provider's cloud; it
+    now matches only the service's inbound mail servers.
   - The fallback that looks up who owns the MX addresses was presented as
     the mail service. It is now reported as the network owner
     (`mx.network_owner`, `network_owners`), feeds only the DKIM selector
@@ -262,19 +261,19 @@ keys found, with no false hits.
 
 ### Added
 - **Account-specific selectors from SPF includes.** An include that embeds
-  an account ID yields that account's selectors. HubSpot first:
-  `<id>.spfNN.hubspotemail.net` gives `hs1-<id>` and `hs2-<id>`. Found
+  an account ID yields that account's selectors. One marketing platform first:
+  `<id>.spfNN.<platform domain>` gives `hs1-<id>` and `hs2-<id>`. Found
   `spf_account:<service>` in `found_via`.
 - **Organization-name selectors:** the domain label and variants (`example`,
   `example1`, `example2`, `exampledkim`, `example<year>`, …). Found
   `org_name`.
-- **Service recognition:** Marketo (`m1`/`m2`/`m3`) and Cvent. Recognized
-  DKIM CNAME targets now include every Mailchimp `mcsv.net` host (not just
-  `dkim.mcsv.net`), Constant Contact (`ccsend.com`) and Intercom.
+- **Service recognition:** a marketing-automation platform (`m1`/`m2`/`m3`)
+  and an events platform. Recognized DKIM CNAME targets now cover every host
+  of one bulk-mail service (not just its first), plus two more sending services.
 - **`likely_service`** for keys without a CNAME, when exactly one detected
   service uses the selector. Shown with `?`.
 - **Coverage note** (`dkim.random_selectors`) when a service that signs with
-  unguessable random selectors (Amazon SES, Postmark) is detected but none of
+  unguessable random selectors (some cloud and transactional sending services) is detected but none of
   its keys could be found.
 - **Detection of nameservers that answer "exists" for missing names**
   (`dkim.noerror_everything`). The `_domainkey` inference is marked
@@ -283,7 +282,7 @@ keys found, with no false hits.
 
 ### Changed
 - The console and CSV DKIM summaries show each key's service (`s1 (rsa
-  2048, SendGrid)`), taken from the CNAME target, so keys are no longer
+  2048, <service>)`), taken from the CNAME target, so keys are no longer
   credited to whichever service's hint led to the lookup.
 
 ## 0.2.3 — 2026-11-29
@@ -298,7 +297,7 @@ keys found, with no false hits.
   networks or countries (UCEPROTECT Level 3, Services.net) produce one
   INFO finding with the affected addresses, instead of one per address.
   Every listing is still in the data.
-- **A missing Microsoft 365-style DKIM selector target** (one of the hosted
+- **A missing DKIM selector target from a hosted mailbox service** (one of the hosted
   service's rotating pair) is described as a rotation risk: mail is
   unaffected until the service rotates onto that selector. Other dangling
   selectors keep the "mail signed with it would fail DKIM" wording.
