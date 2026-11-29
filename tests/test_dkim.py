@@ -221,3 +221,11 @@ def test_false_nxdomain_at_domainkey_triggers_the_full_list():
     c = run(dkim.run(ctx))
     assert {s["selector"] for s in c.data["selectors"]} == {"s1", "default"}  # default comes from the common list
     assert c.data["domainkey_node"] == "noncompliant" and status_of(c, "rfc8020") == "WARN"
+
+
+def test_no_dkim_on_a_domain_with_no_signs_of_sending_is_info():
+    ctx = make_ctx({"example.com": {"A": ["192.0.2.1"]}})
+    ctx.report.sends_mail = False
+    ctx.report.mail_profile = "implicit_mx"
+    c = run(dkim.run(ctx))
+    assert status_of(c, "none_no_mail_signs") == "INFO" and status_of(c, "none") is None

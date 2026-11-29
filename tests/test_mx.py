@@ -92,3 +92,25 @@ def test_missing_ptr_on_inbound_only_mx_is_info():
     f = {x.id.split(".", 1)[1]: x for x in c.findings}
     assert f["no_ptr"].status.value == "WARN" and "9.9.9.9" in f["no_ptr"].message  # also sends
     assert f["no_ptr_inbound"].status.value == "INFO" and "8.8.8.8" in f["no_ptr_inbound"].message
+
+
+def test_cloud_hosting_is_not_a_mail_service():
+    from mailchecker.providers import from_mx_host
+
+    assert from_mx_host("inbound-smtp.us-east-1.amazonaws.com").key == "amazon_ses"
+    assert from_mx_host("ec2-34-215-158-227.us-west-2.compute.amazonaws.com") is None
+
+
+def test_network_owner_is_not_reported_as_the_mail_service(monkeypatch):
+    from mailchecker import rdap
+
+    async def owner(run, ip):
+        return "Amazon Technologies Inc."
+
+    monkeypatch.setattr(rdap, "ip_owner", owner)
+    ctx = make_ctx({"example.com": {"MX": ["10 mail.example.com"]}, "mail.example.com": {"A": ["34.215.158.227"]}},
+                   rdap=True)
+    c = run(mx.run(ctx))
+    assert c.data["inbound_providers"] == [] and c.data["network_provider_keys"] == ["amazon_ses"]
+    assert status_of(c, "provider") is None
+    assert "belong(s) to: Amazon Technologies Inc." in next(f.message for f in c.findings if f.id == "mx.network_owner")

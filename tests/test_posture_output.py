@@ -52,7 +52,7 @@ def test_json_document():
     buf = io.StringIO()
     jsonout.write(buf, [sample_report()])
     doc = json.loads(buf.getvalue())
-    assert doc["tool"] == "mailchecker 0.2.5"
+    assert doc["tool"] == "mailchecker 0.2.6"
     d = doc["domains"][0]
     assert d["overall_status"] == "FAIL" and d["checks"]["spf"]["findings"][0]["id"] == "spf.x"
 
@@ -65,3 +65,13 @@ def test_console_render():
     out = buf.getvalue()
     assert "example.com" in out and "a failure" in out and "Summary" in out
     assert sample_report().overall_status == Status.FAIL
+
+
+def test_implicit_mx_domain_without_senders_gets_parked_domain_advice():
+    ctx = make_ctx({})
+    ctx.report.mail_profile = "implicit_mx"
+    ctx.check("spf").data.update(record="", authorizes_senders=False)
+    ctx.check("dmarc").data.update(record="v=DMARC1; p=reject", policy="reject", effective_policy="reject")
+    c = posture.run(ctx)
+    assert status_of(c, "parked_spf") == "INFO" and status_of(c, "parked_dmarc") == "PASS"
+    assert status_of(c, "consistent") is None

@@ -312,7 +312,7 @@ async def run(ctx: Ctx) -> CheckResult:
     mx = ctx.data("mx")
     spf = ctx.data("spf")
     service_keys: list[str] = []
-    for key in (mx.get("inbound_provider_keys") or []):
+    for key in (mx.get("inbound_provider_keys") or []) + (mx.get("network_provider_keys") or []):
         if key not in service_keys:
             service_keys.append(key)
     for key in (spf.get("sending_service_keys") or []):
@@ -486,6 +486,12 @@ async def run(ctx: Ctx) -> CheckResult:
     elif no_mail:
         c.confidence = "high" if node_state == "absent" or wildcard_revoked else "medium"
         c.ok("none_needed", "No DKIM keys found; none are needed for a domain that sends no mail")
+    elif node_state == "absent" and not sends and ctx.report.mail_profile != "active":
+        # No MX, and no SPF that authorizes senders: nothing suggests this
+        # domain sends mail, so missing DKIM is not a failure in itself.
+        c.confidence = "high"
+        c.info("none_no_mail_signs", f"No DKIM keys published ({base} does not exist); the domain shows no sign "
+               "of sending mail (no MX, no SPF senders)")
     elif node_state == "absent":
         c.confidence = "high"
         c.fail("none", f"No DKIM keys published: {base} does not exist (RFC 8020), so no selector can exist",

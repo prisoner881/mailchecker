@@ -5,6 +5,43 @@ All notable changes to mailchecker.
 Versioning: bug fixes bump the last number (0.1.1, 0.1.2, …); significant new
 features bump the middle number (0.2.0, …) and reset the last.
 
+## 0.2.6 — 2026-11-29
+
+Fixes from testing domains in NAICS sector 21 (mining, oil and gas).
+
+### Fixed
+- **A web server reported as the inbound mail service.** For a domain with
+  no MX, its web server on a cloud network was reported as "Inbound mail
+  handled by: Amazon SES". Two causes:
+  - The Amazon SES MX pattern matched any `amazonaws.com` host; it now
+    matches only SES inbound servers (`inbound-smtp.<region>.amazonaws.com`).
+  - The fallback that looks up who owns the MX addresses was presented as
+    the mail service. It is now reported as the network owner
+    (`mx.network_owner`, `network_owners`), feeds only the DKIM selector
+    hints (`network_provider_keys`), and is not used for implicit-MX domains.
+- **Missing DKIM is INFO** (`dkim.none_no_mail_signs`), not FAIL, for a domain
+  with no MX and no SPF senders, since nothing suggests it sends mail.
+- **The posture check's non-mail-domain advice** (publish `v=spf1 -all` and
+  DMARC `p=reject`) now also covers implicit-MX domains that authorize no
+  senders. It previously reported them as "consistent".
+
+## 0.2.5 — 2026-11-29
+
+Fixes from testing domains in NAICS sector 11 (agriculture and forestry).
+
+### Fixed
+- **Receive-only domains need no DKIM.** A domain whose SPF authorizes
+  nobody (`v=spf1 -all`) but which receives mail no longer gets a DKIM FAIL
+  for publishing no keys.
+- **False NXDOMAIN at `_domainkey`.** When `_domainkey` answers NXDOMAIN but
+  a targeted selector exists anyway, the nameservers have violated RFC 8020,
+  so the full selector list is now tried as well (`domainkey_node:
+  noncompliant`). Previously the common list was skipped, missing keys.
+
+### Changed
+- Private or reserved ranges in an SPF record are reported as one finding
+  per record, listing the ranges, rather than one finding per range.
+
 ## 0.2.4 — 2026-11-29
 
 DKIM selector discovery improvements, measured on 13 real domains: 88 → 96

@@ -132,13 +132,18 @@ async def run(ctx: Ctx) -> CheckResult:
     rdns = await asyncio.gather(*(_fcrdns(ctx, ip) for ip in rdns_targets))
     # Findings come from rdns_findings(), once SPF says which addresses send.
 
-    # Inbound mail service.
+    # Inbound mail service: from MX host names only. The network owner of the
+    # MX addresses (RDAP) is shown as such: an address on a cloud or hosting
+    # network says nothing about which mail service runs there. It still
+    # hints at DKIM selectors to try (network_provider_keys).
     found: dict[str, str] = {}
-    for host in hosts:
-        p = providers.from_mx_host(host)
-        if p:
-            found[p.key] = p.label
+    if report.mail_profile == "active":
+        for host in hosts:
+            p = providers.from_mx_host(host)
+            if p:
+                found[p.key] = p.label
     owners: dict[str, str] = {}
+    network_keys: list[str] = []
     if not found and ctx.settings.rdap:
         for host in hosts[:3]:
             v4 = [i for i in host_ips.get(host, []) if ":" not in i and is_public_ip(i)]
@@ -147,12 +152,13 @@ async def run(ctx: Ctx) -> CheckResult:
                 if owner:
                     owners[host] = owner
                     p = providers.from_network_owner(owner)
-                    if p:
-                        found[p.key] = p.label
+                    if p and p.key not in network_keys:
+                        network_keys.append(p.key)
     if found:
         c.info("provider", f"Inbound mail handled by: {', '.join(found.values())}")
     elif owners:
-        c.info("network_owner", "MX addresses belong to: " + ", ".join(sorted(set(owners.values()))))
+        what = "The address mail falls back to" if report.mail_profile == "implicit_mx" else "MX addresses"
+        c.info("network_owner", f"{what} belong(s) to: " + ", ".join(sorted(set(owners.values()))))
 
     if not c.problems() and records:
         c.ok("valid", f"{len(hosts)} MX host(s) resolve correctly")
@@ -165,6 +171,7 @@ async def run(ctx: Ctx) -> CheckResult:
         inbound_providers=list(found.values()),
         inbound_provider_keys=list(found),
         network_owners=owners,
+        network_provider_keys=network_keys,
     )
     return c
 

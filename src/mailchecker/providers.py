@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 class Provider:
     key: str
     label: str
-    mx: tuple[str, ...] = ()  # MX host name suffixes
+    mx: tuple[str, ...] = ()  # MX host name suffixes ("re:" prefix: a regular expression)
     spf: tuple[str, ...] = ()  # substrings of SPF include:/redirect= targets
     verification: tuple[str, ...] = ()  # case-insensitive prefixes of apex TXT records
     dkim_cname: tuple[str, ...] = ()  # substrings of DKIM selector CNAME targets
@@ -46,7 +46,7 @@ PROVIDERS: tuple[Provider, ...] = (
              selectors=("google", "google1", "google2", "googlemail", "20230601", "20221208",
                         "20210112", "20161025")),
     Provider("amazon_ses", "Amazon SES",
-             mx=("amazonaws.com",),
+             mx=(r"re:^inbound-smtp\.[a-z0-9-]+\.amazonaws\.com$",),
              spf=("amazonses.com",),
              verification=("amazonses:",),
              dkim_cname=("dkim.amazonses.com",),
@@ -199,9 +199,15 @@ def _host_matches(host: str, suffix: str) -> bool:
     return host == suffix or host.endswith("." + suffix)
 
 
+def _mx_matches(host: str, pattern: str) -> bool:
+    if pattern.startswith("re:"):
+        return re.match(pattern[3:], host.lower().rstrip(".")) is not None
+    return _host_matches(host, pattern)
+
+
 def from_mx_host(host: str) -> Provider | None:
     for p in PROVIDERS:
-        if any(_host_matches(host, s) for s in p.mx):
+        if any(_mx_matches(host, s) for s in p.mx):
             return p
     return None
 

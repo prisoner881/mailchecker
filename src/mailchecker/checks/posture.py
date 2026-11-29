@@ -20,7 +20,9 @@ def run(ctx: Ctx) -> CheckResult:
         return c.skip("domain does not exist")
 
     # Domains that send no mail must say so, or they are free to spoof.
-    no_mail = profile in ("null_mx", "no_mail") and not spf.get("authorizes_senders")
+    # Also a domain with no MX whose address record would receive mail
+    # (implicit MX) but which authorizes no senders.
+    no_mail = profile in ("null_mx", "no_mail", "implicit_mx") and not spf.get("authorizes_senders")
     if no_mail:
         record = " ".join((spf.get("record") or "").lower().split())
         if not record:
