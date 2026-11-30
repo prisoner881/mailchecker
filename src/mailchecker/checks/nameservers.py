@@ -266,12 +266,16 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
     parent = zone.split(".", 1)[1]
     pns = await ctx.dns.query(parent, "NS")
     if not pns.ok:
+        c.info("parent_unchecked", f"Delegation and glue not checked: the {parent} zone's nameservers could not "
+               "be looked up")
         return
+    asked = 0
     for phost in sorted(pns.records)[:3]:
         ips, _ = await ctx.dns.addresses(phost)
         ip = next((i for i in ips if ":" not in i), None)
         if not ip:
             continue
+        asked += 1
         resp, _ = await ctx.dns.query_server(ip, zone, "NS")
         if resp is None:
             continue
@@ -283,8 +287,9 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
             if rrset.rdtype in (dns.rdatatype.A, dns.rdatatype.AAAA):
                 glue.setdefault(norm_name(rrset.name.to_text()), set()).update(r.address for r in rrset)
         if not parent_ns:
-            return
+            continue  # this server gave no delegation; try the next
         c.data["parent_ns"] = sorted(parent_ns)
+        c.data["parent_glue"] = {h: sorted(a) for h, a in glue.items()}
         mname = (c.data.get("soa") or {}).get("mname")
         if mname and not c.data.get("soa_mname_internal"):  # an internal primary is already reported
             if mname in parent_ns:
@@ -312,6 +317,8 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
                        "Resolvers using the stale glue address may get slow or failed answers if it no longer "
                        "serves the zone; update the glue at the registrar.")
         return
+    c.info("parent_unchecked", f"Delegation and glue not checked: none of the {parent} zone's nameservers asked"
+           f" ({asked}) answered the delegation query from this host")
 
 
 async def _axfr(ctx: Ctx, c: CheckResult, zone: str, host: str, ip: str) -> None:

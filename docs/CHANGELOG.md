@@ -7,6 +7,20 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.4 — 2026-11-30
+
+Fixes from re-testing the 1.0.3 changes.
+
+### Fixed
+- **Direct nameserver queries fall back to TCP** after UDP fails (twice
+  unanswered, or a malformed UDP reply). This covers networks that drop
+  large UDP replies, and servers whose UDP answers are broken.
+- **The parent-delegation and glue check gave up silently** when the parent
+  zone's servers didn't answer, or answered without a delegation. It now
+  tries the next server, and reports `nameservers.parent_unchecked` (INFO)
+  when none gives one. The glue the parent returned is recorded in the JSON
+  data (`parent_glue`).
+
 ## 1.0.3 — 2026-11-30
 
 Fixes from re-testing the 1.0.2 changes on seven domains.

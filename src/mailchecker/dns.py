@@ -336,6 +336,15 @@ class DNS:
                 err = "timeout" if "Timeout" in name_ else f"{name_}: {e}"[:160]
                 if err != "timeout":
                     break
+        if not tcp:
+            # UDP failed (lost or dropped large replies, or a malformed UDP
+            # answer): one try over TCP before calling the server unresponsive.
+            try:
+                async with self._sem:
+                    self.queries += 1
+                    return await dns.asyncquery.tcp(q, server_ip, timeout=t), ""
+            except Exception:  # noqa: BLE001 - keep the UDP error, it is the more telling one
+                pass
         return None, err
 
 

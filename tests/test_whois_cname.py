@@ -321,3 +321,41 @@ def test_unusable_response_is_not_called_a_timeout():
     c = run(ns_mod.run(ctx))
     f = next(x for x in c.findings if x.id == "nameservers.ns_unreachable")
     assert "gave an unusable response (BadResponse" in f.message
+
+
+def test_unanswered_parent_is_reported_not_silent():
+    from mailchecker.checks.nameservers import _delegation
+    from mailchecker.models import new_check
+
+    ctx = make_ctx({"com": {"NS": ["a.gtld.test"]}, "a.gtld.test": {"A": ["192.0.2.1"]}})
+
+    async def fake(ip, name, rdtype, **kw):
+        return None, "timeout"
+
+    ctx.dns.query_server = fake
+    c = new_check("nameservers")
+    asyncio.run(_delegation(ctx, c, "example.com", ["ns1.example.com"], {"ns1.example.com": ["192.0.2.10"]}))
+    assert status_of(c, "parent_unchecked") == "INFO"
+
+
+def test_direct_query_falls_back_to_tcp(monkeypatch):
+    import dns.asyncquery
+    import dns.exception
+    import dns.message
+
+    calls = []
+
+    async def fake_udp(q, where, **kw):
+        calls.append("udp")
+        raise dns.exception.Timeout
+
+    async def fake_tcp(q, where, **kw):
+        calls.append("tcp")
+        return dns.message.make_response(q)
+
+    monkeypatch.setattr(dns.asyncquery, "udp", fake_udp)
+    monkeypatch.setattr(dns.asyncquery, "tcp", fake_tcp)
+    ctx = make_ctx({})
+    ctx.dns.backend.supports_direct = True
+    resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "NS", timeout=0.1))
+    assert resp is not None and err == "" and calls == ["udp", "udp", "tcp"]
