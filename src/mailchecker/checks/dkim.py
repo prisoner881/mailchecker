@@ -556,7 +556,8 @@ async def run(ctx: Ctx) -> CheckResult:
         ct_sels, ct_ok = await _ct_selectors(ctx)
         cands.add(ct_sels, "ct_log")
     targeted = list(cands.order)
-    if s.dkim_brute and node_state != "absent":
+    # A complete NSEC walk has named every selector: guessing adds nothing.
+    if s.dkim_brute and node_state != "absent" and not nsec_complete:
         cands.add(generated_selectors(), "generated")
         cands.add(common_selectors(), "common")
 
@@ -573,7 +574,7 @@ async def run(ctx: Ctx) -> CheckResult:
     rfc8020_violation = False
     if node_state == "absent" and any(r["records"] or (r["cname"] and not r["dangling"]) for r in results):
         rfc8020_violation = True
-        if s.dkim_brute:
+        if s.dkim_brute and not nsec_complete:
             before = set(cands.order)
             cands.add(generated_selectors(), "generated")
             cands.add(common_selectors(), "common")

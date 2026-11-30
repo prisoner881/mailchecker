@@ -483,6 +483,9 @@ def test_selectors_are_read_from_the_nsec_chain():
     from mailchecker.checks.dkim import _nsec_selectors
     assert run(_nsec_selectors(ctx, "_domainkey.example.com")) == (["irs-20130926", "zz-2024"], True)
     assert c.data["nsec_complete"] is True and status_of(c, "partial") is None
+    # The common list is skipped after a complete walk.
+    assert c.data["selectors_tried"] < 100
+    assert not any(n.startswith("default._domainkey") for n, _ in ctx.dns.backend.asked)
     assert "(the complete list)" in next(f.message for f in c.findings if f.id == "dkim.nsec_selectors")
 
 

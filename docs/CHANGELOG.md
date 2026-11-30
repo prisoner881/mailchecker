@@ -7,6 +7,15 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.1.2 — 2026-11-30
+
+### Changed
+- **No guessing after a complete NSEC walk.** When the zone's NSEC chain
+  has named every selector under `_domainkey`, the generated and common
+  selector lists (about 200 lookups) are skipped; selectors you supply and
+  those derived from the services in use are still looked up. Results are
+  unchanged; the run is faster and `selectors_tried` is smaller.
+
 ## 1.1.1 — 2026-11-30
 
 ### Fixed
