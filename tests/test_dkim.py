@@ -401,3 +401,33 @@ def test_compact_denial_zone_is_judged_on_the_nameservers_plain_answers():
     c = run(dkim.run(ctx))
     assert status_of(c, "noerror_everything") is None
     assert status_of(c, "none") == "FAIL" and c.data["domainkey_node"] == "absent"
+
+
+def test_nxname_marks_a_missing_name_even_with_noerror():
+    # A signer that answers NOERROR for missing names even to plain queries;
+    # its DNSSEC answer lists NXNAME (RFC 9824) in the NSEC at the name.
+    import dns.flags
+    import dns.message
+    import dns.rrset
+
+    from mailchecker.checks.dkim import _authoritative_answer
+
+    ctx = make_ctx({})
+    ctx.dns.backend.supports_direct = True
+    ctx.check("nameservers").data.update(zone="example.com", probes=[
+        {"host": "ns1.example.com", "ip": "192.0.2.53", "responding": True, "authoritative": True,
+         "rcode": "NOERROR"}])
+
+    def answer(name, rdtype, nsec_types):
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        if nsec_types:
+            r.authority.append(dns.rrset.from_text(name + ".", 300, "IN", "NSEC", f"\\000.{name}. {nsec_types}"))
+        return r
+
+    for types, expect in (("RRSIG NSEC TYPE128", ("NXDOMAIN", False)), ("RRSIG NSEC", ("NOERROR", False))):
+        async def fake(ip, name, rdtype, dnssec=False, **kw):
+            return answer(name, rdtype, types if dnssec else ""), ""
+
+        ctx.dns.query_server = fake
+        assert run(_authoritative_answer(ctx, "_domainkey.example.com")) == expect

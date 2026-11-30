@@ -341,9 +341,35 @@ async def _authoritative_answer(ctx: Ctx, name: str) -> tuple[str, bool] | None:
         resp, _ = await ctx.dns.query_server(p["ip"], name, "TXT")
         if resp is None or not resp.flags & dns.flags.AA:
             continue  # no answer, or a referral to a delegated zone
+        if resp.rcode() == dns.rcode.NOERROR and not resp.answer and await _nxname(ctx, p["ip"], name):
+            return "NXDOMAIN", False
         if resp.rcode() in (dns.rcode.NXDOMAIN, dns.rcode.NOERROR):
             return dns.rcode.to_text(resp.rcode()), bool(resp.answer)
     return None
+
+
+NXNAME = 128  # RFC 9824: in an NSEC type list, marks a name that does not exist
+
+
+async def _nxname(ctx: Ctx, ip: str, name: str) -> bool:
+    """True when the server's DNSSEC answer for ``name`` denies it exists with
+    compact denial (an NSEC at the name listing NXNAME). Some signers answer
+    NOERROR for missing names even when DNSSEC is not requested."""
+    import dns.rdatatype
+
+    resp, _ = await ctx.dns.query_server(ip, name, "TXT", dnssec=True)
+    if resp is None:
+        return False
+    qname = name.rstrip(".").lower()
+    for rrset in resp.authority:
+        if rrset.rdtype != dns.rdatatype.NSEC or rrset.name.to_text().rstrip(".").lower() != qname:
+            continue
+        for r in rrset:
+            types = {w * 256 + i * 8 + b for w, bm in r.windows for i, byte in enumerate(bm)
+                     for b in range(8) if byte & (0x80 >> b)}
+            if NXNAME in types:
+                return True
+    return False
 
 
 async def _authoritative_node(ctx: Ctx, base: str) -> str | None:

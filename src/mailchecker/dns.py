@@ -305,7 +305,7 @@ class DNS:
     # Direct (non-recursive) queries to a specific server -------------------
 
     async def query_server(self, server_ip: str, name: str, rdtype: str, *, recursion: bool = False,
-                           tcp: bool = False, timeout: float | None = None):
+                           tcp: bool = False, timeout: float | None = None, dnssec: bool = False):
         """Send one query straight to ``server_ip``. Returns (dns.message.Message | None, error str)."""
         if not self.supports_direct:
             return None, "direct queries need --dns system"
@@ -316,7 +316,7 @@ class DNS:
 
         # EDNS with a 1232-byte buffer: without it, answers are capped at 512
         # bytes and servers drop optional sections (such as glue) to fit.
-        q = dns.message.make_query(name, rdtype, use_edns=0, payload=1232)
+        q = dns.message.make_query(name, rdtype, use_edns=0, payload=1232, want_dnssec=dnssec)
         if not recursion:
             q.flags &= ~dns.flags.RD
         t = timeout or self.timeout

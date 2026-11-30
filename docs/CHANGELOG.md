@@ -7,6 +7,18 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.9 — 2026-11-30
+
+### Fixed
+- **Compact denial from signers that answer NOERROR even to plain
+  queries.** 1.0.8 relied on nameservers answering NXDOMAIN for missing
+  names when DNSSEC is not requested; some don't. When a direct query gets
+  NOERROR with no records, the tool now repeats it with DNSSEC requested and
+  treats the name as missing if the NSEC record at that name lists NXNAME
+  (RFC 9824's marker for a name that does not exist). This applies to
+  `_domainkey` and to the random selectors used to detect "every name
+  exists" behaviour.
+
 ## 1.0.8 — 2026-11-30
 
 Fixes from the 400-domain test run.
