@@ -364,3 +364,40 @@ def test_domainkey_node_is_taken_from_the_nameservers_not_the_resolver():
     ctx.report.sends_mail = True
     c = run(dkim.run(ctx))
     assert c.data["domainkey_node"] == "present" and c.data["domainkey_node_source"] == "resolver"
+
+
+def test_compact_denial_zone_is_judged_on_the_nameservers_plain_answers():
+    # A signed zone with compact denial: the (DNSSEC-requesting) resolver gets
+    # NOERROR for every missing name; asked plainly, the nameserver says
+    # NXDOMAIN. With no keys, that is "no DKIM", not "every name exists".
+    import dns.flags
+    import dns.message
+    import dns.rcode
+
+    class CompactDenial(type(make_ctx({}).dns.backend)):
+        async def resolve(self, name, rdtype):
+            from mailchecker.dns import NOERROR, Answer
+
+            if name.rstrip(".").endswith("_domainkey.example.com"):
+                return Answer(name, rdtype, NOERROR)
+            return await super().resolve(name, rdtype)
+
+    ctx = make_ctx({})
+    ctx.dns.backend = CompactDenial({})
+    ctx.dns.backend.supports_direct = True
+    ctx.report.sends_mail = True
+    ctx.report.mail_profile = "active"
+    ctx.check("nameservers").data.update(zone="example.com", probes=[
+        {"host": "ns1.example.com", "ip": "192.0.2.53", "responding": True, "authoritative": True,
+         "rcode": "NOERROR"}])
+
+    async def fake(ip, name, rdtype, **kw):
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        r.set_rcode(dns.rcode.NXDOMAIN)
+        return r, ""
+
+    ctx.dns.query_server = fake
+    c = run(dkim.run(ctx))
+    assert status_of(c, "noerror_everything") is None
+    assert status_of(c, "none") == "FAIL" and c.data["domainkey_node"] == "absent"

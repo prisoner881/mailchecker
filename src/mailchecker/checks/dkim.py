@@ -319,10 +319,13 @@ async def _lookup_selector(ctx: Ctx, selector: str) -> dict:
     return res
 
 
-async def _authoritative_node(ctx: Ctx, base: str) -> str | None:
-    """'absent' or 'present' for ``base`` from one of the domain's nameservers
-    that answered properly in the nameserver check, asked directly. None when
-    direct queries aren't possible or no authoritative answer comes back."""
+async def _authoritative_answer(ctx: Ctx, name: str) -> tuple[str, bool] | None:
+    """(rcode, has_answer) for a TXT query of ``name``, asked directly of one of
+    the domain's nameservers that answered properly in the nameserver check,
+    without requesting DNSSEC. Some DNSSEC signers answer NOERROR for missing
+    names when DNSSEC is requested (compact denial of existence), and a
+    resolver may answer from its cache; a plain direct query avoids both.
+    None when direct queries aren't possible or no authoritative answer comes."""
     import dns.flags
     import dns.rcode
 
@@ -330,19 +333,25 @@ async def _authoritative_node(ctx: Ctx, base: str) -> str | None:
         return None
     ns = ctx.data("nameservers")
     zone = ns.get("zone") or ""
-    if not zone or not base.endswith("." + zone):
+    if not zone or not name.endswith("." + zone):
         return None
     sound = [p for p in ns.get("probes") or []
              if p.get("responding") and p.get("authoritative") and p.get("rcode") == "NOERROR"]
     for p in sound[:2]:
-        resp, _ = await ctx.dns.query_server(p["ip"], base, "TXT")
+        resp, _ = await ctx.dns.query_server(p["ip"], name, "TXT")
         if resp is None or not resp.flags & dns.flags.AA:
-            continue  # no answer, or a referral to a delegated _domainkey zone
-        if resp.rcode() == dns.rcode.NXDOMAIN:
-            return "absent"
-        if resp.rcode() == dns.rcode.NOERROR:
-            return "present"
+            continue  # no answer, or a referral to a delegated zone
+        if resp.rcode() in (dns.rcode.NXDOMAIN, dns.rcode.NOERROR):
+            return dns.rcode.to_text(resp.rcode()), bool(resp.answer)
     return None
+
+
+async def _authoritative_node(ctx: Ctx, base: str) -> str | None:
+    """'absent' or 'present' for ``base`` from the domain's nameservers."""
+    ans = await _authoritative_answer(ctx, base)
+    if ans is None:
+        return None
+    return "absent" if ans[0] == "NXDOMAIN" else "present"
 
 
 async def run(ctx: Ctx) -> CheckResult:
@@ -368,7 +377,9 @@ async def run(ctx: Ctx) -> CheckResult:
             word = {"absent": "NXDOMAIN (does not exist)", "present": "that it exists"}
             c.info("resolver_disagrees", f"This host's resolver answers {word[node_state]} for {base}, but the "
                    f"domain's nameservers answer {word[auth_state]}; the nameservers' answer is used",
-                   "The resolver is probably answering from its cache.")
+                   "The resolver may be answering from its cache, or passing on the NOERROR that some DNSSEC "
+                   "signers give for missing names when DNSSEC records are requested (compact denial of "
+                   "existence).")
         node_state = auth_state
     legacy = [r for r in dk.records if re.search(r"(^|;)\s*o\s*=", r, re.IGNORECASE)]
     if legacy:
@@ -380,6 +391,14 @@ async def run(ctx: Ctx) -> CheckResult:
     wildcard_records = {r for w in wcs for r in w["records"]}
     wildcard_other = {r for w in wcs for r in w["other"]}  # a wildcard TXT that is not a DKIM key (e.g. SPF)
     wildcard_cname = next((w["cname"] for w in wcs if w["cname"]), "")
+    if node_source == "nameservers":
+        # Whether missing names get NXDOMAIN is the nameservers' behaviour:
+        # ask them, as for _domainkey itself. The resolver's answers still
+        # show wildcard records.
+        direct = await asyncio.gather(*(_authoritative_answer(ctx, w["name"]) for w in wcs))
+        for w, d in zip(wcs, direct):
+            if d is not None and not d[1]:
+                w["rcode"] = d[0]
     empty_noerror = [w for w in wcs if w["rcode"] == "NOERROR" and not (w["records"] or w["other"] or w["cname"])]
     nx = [w for w in wcs if w["rcode"] == "NXDOMAIN" and not w["cname"]]
     if wildcard_records or wildcard_cname or wildcard_other:

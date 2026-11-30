@@ -7,6 +7,27 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.8 — 2026-11-30
+
+Fixes from the 400-domain test run.
+
+### Fixed
+- **DNSSEC-signed zones looked as if every DKIM name existed.** Some
+  signers answer NOERROR, with a minimal NSEC record, for names that don't
+  exist when the resolver requests DNSSEC (compact denial of existence);
+  asked without DNSSEC, the same nameservers answer NXDOMAIN. The two random
+  selectors used to detect wildcards and "every name exists" behaviour were
+  looked up through the resolver, so on such zones the tool reported
+  `dkim.noerror_everything` and could not tell whether keys existed, even
+  though the nameservers' own answer about `_domainkey` (asked directly
+  since 1.0.7) was clear. Whether the random names exist is now asked of the
+  same nameserver directly; the resolver's answers are still used to spot
+  wildcard records. On such zones a missing `_domainkey` is again reported
+  as "no DKIM keys", and keys below an NXDOMAIN `_domainkey` as an RFC 8020
+  violation.
+- The detail of `dkim.resolver_disagrees` now mentions compact denial as a
+  cause, besides the resolver's cache.
+
 ## 1.0.7 — 2026-11-30
 
 ### Fixed
