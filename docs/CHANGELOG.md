@@ -7,6 +7,26 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.3 — 2026-11-30
+
+Fixes from re-testing the 1.0.2 changes on seven domains.
+
+### Added
+- **Nameservers that disagree on the NS set** (`nameservers.ns_set_mismatch`,
+  WARN). Each authoritative server is asked for the domain's NS records and
+  the answers are compared. One domain's servers return different lists, so
+  which nameservers a resolver sees depends on which server it asked; a
+  private-address nameserver appeared in one run and not the next.
+  Nameservers that only some servers list now also get the address checks.
+
+### Fixed
+- **Glue findings came and went between runs.** Direct queries were sent
+  without EDNS, capping answers at 512 bytes, and the registry dropped
+  optional glue records to fit when a domain has many nameservers. Direct
+  queries now use EDNS with a 1232-byte buffer.
+- **A nameserver that sends a malformed response** is reported as "gave an
+  unusable response (…)", not "did not answer".
+
 ## 1.0.2 — 2026-11-30
 
 Fixes from the 300-domain validation run (fifteen companies per NAICS

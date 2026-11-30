@@ -313,7 +313,9 @@ class DNS:
         import dns.flags
         import dns.message
 
-        q = dns.message.make_query(name, rdtype)
+        # EDNS with a 1232-byte buffer: without it, answers are capped at 512
+        # bytes and servers drop optional sections (such as glue) to fit.
+        q = dns.message.make_query(name, rdtype, use_edns=0, payload=1232)
         if not recursion:
             q.flags &= ~dns.flags.RD
         t = timeout or self.timeout

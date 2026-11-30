@@ -258,3 +258,66 @@ def test_unreachable_nameservers_message_depends_on_root_probe():
         c = run(ns_mod.run(ctx))
         f = next(x for x in c.findings if x.id == "nameservers.unreachable_all")
         assert f.status.value == "ERROR" and expect in f.message
+
+
+def test_nameservers_disagreeing_on_the_ns_set():
+    from mailchecker.checks.nameservers import ns_set_findings
+    from mailchecker.models import new_check
+
+    ctx = make_ctx({"ns3.example.com": {"A": ["10.11.6.70"]}})
+    probes = [{"host": "ns1.example.com", "ns_set": ["ns1.example.com", "ns2.example.com", "ns3.example.com"]},
+              {"host": "ns2.example.com", "ns_set": ["ns1.example.com", "ns2.example.com"]}]
+    c = new_check("nameservers")
+    run(ns_set_findings(ctx, c, probes, {"ns1.example.com", "ns2.example.com"}))
+    assert status_of(c, "ns_set_mismatch") == "WARN"
+    assert status_of(c, "ns_private_ip") == "FAIL" and "ns3.example.com" in c.findings[-1].message
+    c = new_check("nameservers")
+    run(ns_set_findings(ctx, c, probes[:1] * 2, {"ns1.example.com"}))
+    assert not c.findings  # agreement: nothing to report
+
+
+def test_direct_queries_use_edns(monkeypatch):
+    import dns.asyncquery
+
+    seen = {}
+
+    async def fake_udp(q, where, **kw):
+        seen["edns"], seen["payload"] = q.edns, q.payload
+        raise dns.exception.Timeout
+
+    import dns.exception
+    monkeypatch.setattr(dns.asyncquery, "udp", fake_udp)
+    ctx = make_ctx({})
+    ctx.dns.backend.supports_direct = True
+    resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "SOA", timeout=0.1))
+    assert resp is None and err == "timeout"
+    assert seen == {"edns": 0, "payload": 1232}
+
+
+def test_unusable_response_is_not_called_a_timeout():
+    import dns.message
+    import dns.rrset
+
+    from mailchecker.checks import nameservers as ns_mod
+
+    zone = {"example.com": {"SOA": ["ns1.example.com h.example.com 2026010101 7200 900 1209600 3600"],
+                            "NS": ["ns1.example.com", "ns2.example.com"]},
+            "ns1.example.com": {"A": ["192.0.2.1"]}, "ns2.example.com": {"A": ["192.0.2.2"]}}
+    ctx = make_ctx(zone)
+    ctx.dns.backend.supports_direct = True
+
+    async def fake(ip, name, rdtype, **kw):
+        if ip == "192.0.2.2":
+            return None, "BadResponse: A DNS query response does not respond to the question asked."
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        if rdtype == "SOA":
+            r.answer.append(dns.rrset.from_text("example.com.", 300, "IN", "SOA",
+                                                "ns1.example.com. h.example.com. 1 7200 900 1209600 3600"))
+        return r, ""
+
+    import dns.flags
+    ctx.dns.query_server = fake
+    c = run(ns_mod.run(ctx))
+    f = next(x for x in c.findings if x.id == "nameservers.ns_unreachable")
+    assert "gave an unusable response (BadResponse" in f.message

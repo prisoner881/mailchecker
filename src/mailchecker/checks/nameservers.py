@@ -26,6 +26,27 @@ def dns_provider(host: str) -> str:
     return re.sub(r"-?\d+$", "", label) or label
 
 
+async def ns_set_findings(ctx: Ctx, c: CheckResult, probes: list[dict], seen: set[str]) -> None:
+    """Every authoritative server should return the same NS set. When they
+    differ, which nameservers a resolver uses depends on which server it asked."""
+    sets = {p["host"]: tuple(p["ns_set"]) for p in probes if p.get("ns_set")}
+    if len(set(sets.values())) <= 1:
+        return
+    variants: dict[tuple, list[str]] = {}
+    for host, s in sets.items():
+        variants.setdefault(s, []).append(host)
+    desc = "; ".join(f"{', '.join(sorted(hosts))} list {', '.join(s)}" for s, hosts in variants.items())
+    c.warn("ns_set_mismatch", "The nameservers disagree on the domain's NS set; which nameservers resolvers "
+           "use depends on which server they ask", desc)
+    # Nameservers known only to some servers still get the address checks.
+    for host in sorted({h for s in sets.values() for h in s} - seen):
+        ips, _ = await ctx.dns.addresses(host)
+        for ip in ips:
+            if not is_public_ip(ip):
+                c.fail("ns_private_ip", f"Nameserver {host} (listed by some of the domain's nameservers) has "
+                       f"non-public address {ip}")
+
+
 def serial_findings(c: CheckResult, probes: list[dict]) -> None:
     # Serials only have to agree among one provider's servers: independent
     # providers (multi-provider DNS) keep separate serials for the same zone.
@@ -187,13 +208,19 @@ async def run(ctx: Ctx) -> CheckResult:
     async def probe(h: str, ip: str) -> dict:
         resp, err = await ctx.dns.query_server(ip, zone, "SOA")
         out = {"host": h, "ip": ip, "responding": resp is not None, "error": err, "authoritative": False,
-               "serial": None, "rcode": None}
+               "serial": None, "rcode": None, "ns_set": None}
         if resp is not None:
             out["rcode"] = dns.rcode.to_text(resp.rcode())
             out["authoritative"] = bool(resp.flags & dns.flags.AA)
             for rrset in resp.answer:
                 if rrset.rdtype == dns.rdatatype.SOA:
                     out["serial"] = rrset[0].serial
+            if out["authoritative"]:
+                nresp, _ = await ctx.dns.query_server(ip, zone, "NS")
+                if nresp is not None:
+                    names = sorted({norm_name(r.target.to_text()) for rrset in nresp.answer
+                                    if rrset.rdtype == dns.rdatatype.NS for r in rrset})
+                    out["ns_set"] = names or None
         return out
 
     probes = await asyncio.gather(*(probe(h, ip) for h, ip in targets))
@@ -211,11 +238,16 @@ async def run(ctx: Ctx) -> CheckResult:
         return c
     for p in probes:
         if not p["responding"]:
-            c.fail("ns_unreachable", f"Nameserver {p['host']} ({p['ip']}) did not answer ({p['error']})")
+            if p["error"] == "timeout":
+                c.fail("ns_unreachable", f"Nameserver {p['host']} ({p['ip']}) did not answer (timeout, after a retry)")
+            else:
+                c.fail("ns_unreachable", f"Nameserver {p['host']} ({p['ip']}) gave an unusable response "
+                       f"({p['error']})")
         elif p["rcode"] != "NOERROR" or not p["authoritative"]:
             c.fail("lame", f"Nameserver {p['host']} is not authoritative for {zone} "
                    f"(lame delegation; rcode {p['rcode']})")
     serial_findings(c, probes)
+    await ns_set_findings(ctx, c, probes, set(hosts))
 
     await _delegation(ctx, c, zone, hosts, ns_ips)
     live = [p for p in probes if p["responding"]]
