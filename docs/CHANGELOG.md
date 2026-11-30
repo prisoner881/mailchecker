@@ -7,6 +7,16 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.1.1 — 2026-11-30
+
+### Fixed
+- **"Other selectors may exist" after a complete NSEC walk.** When the
+  zone's NSEC chain is followed past the last name under `_domainkey`, the
+  selectors read from it are every name there, so the note was wrong. It is
+  now left out, and `dkim.nsec_selectors` says the list is complete. The
+  JSON data records the names and whether the walk was complete
+  (`nsec_selectors`, `nsec_complete`).
+
 ## 1.1.0 — 2026-11-30
 
 ### Added

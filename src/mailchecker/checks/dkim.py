@@ -351,8 +351,10 @@ async def _authoritative_answer(ctx: Ctx, name: str) -> tuple[str, bool] | None:
 NSEC_WALK_LIMIT = 40  # NSEC records followed under _domainkey at most
 
 
-async def _nsec_selectors(ctx: Ctx, base: str) -> list[str]:
-    """Selector names read from the zone's NSEC chain under ``base``.
+async def _nsec_selectors(ctx: Ctx, base: str) -> tuple[list[str], bool]:
+    """(selectors, complete): selector names read from the zone's NSEC chain
+    under ``base``; complete when the chain was followed past the last name
+    under it, so the list is every name there.
 
     A zone signed with plain NSEC (not NSEC3, not compact denial) proves a
     name missing with an NSEC record naming the next name that exists. Asking
@@ -365,30 +367,32 @@ async def _nsec_selectors(ctx: Ctx, base: str) -> list[str]:
 
     s = ctx.settings
     if not s.dkim_nsec or s.passive or not ctx.dns.supports_direct:
-        return []
+        return [], False
     ns = ctx.data("nameservers")
     zone = ns.get("zone") or ""
     if not zone or not base.endswith("." + zone):
-        return []
+        return [], False
     ip = next((p["ip"] for p in ns.get("probes") or []
                if p.get("responding") and p.get("authoritative") and p.get("rcode") == "NOERROR"), None)
     if not ip:
-        return []
+        return [], False
     basen = dns.name.from_text(base)
     found: list[str] = []
     qname = basen
     for _ in range(NSEC_WALK_LIMIT):
         resp, _ = await ctx.dns.query_server(ip, qname.to_text(), "TXT", dnssec=True)
         if resp is None:
-            break
+            return found, False
         ahead = None
+        saw_nsec = False
         for rrset in list(resp.authority) + list(resp.answer):
             if rrset.rdtype != dns.rdatatype.NSEC:
                 continue
+            saw_nsec = True
             for r in rrset:
                 nxt = r.next
                 if nxt.labels and nxt.labels[0] == b"\x00":
-                    return found  # compact denial: "next" names are made up
+                    return found, False  # compact denial: "next" names are made up
                 if nxt != basen and nxt.is_subdomain(basen):
                     rel = nxt.relativize(basen).to_text()
                     if not rel.startswith("_") and rel not in found:
@@ -396,12 +400,14 @@ async def _nsec_selectors(ctx: Ctx, base: str) -> list[str]:
                     if ahead is None or nxt > ahead:
                         ahead = nxt
         if ahead is None:
-            break  # no NSEC, or the chain has left _domainkey
+            # No NSEC (unsigned or NSEC3): nothing learned. Otherwise the chain
+            # has left _domainkey: every name under it has been seen.
+            return found, saw_nsec
         nq = dns.name.Name((b"\x00",) + ahead.labels)  # the name just after "ahead"
         if nq == qname:
-            break
+            return found, False
         qname = nq
-    return found
+    return found, False  # step limit reached
 
 
 NXNAME = 128  # RFC 9824: in an NSEC type list, marks a name that does not exist
@@ -537,10 +543,12 @@ async def run(ctx: Ctx) -> CheckResult:
         p = providers.from_dkim_cname(wildcard_cname)
         if p:
             cands.add(p.selectors, f"wildcard:{p.label}")
-    nsec_sels = await _nsec_selectors(ctx, base)
+    nsec_sels, nsec_complete = await _nsec_selectors(ctx, base)
+    nsec_complete = nsec_complete and bool(nsec_sels)
     if nsec_sels:
         cands.add(nsec_sels, "dnssec_nsec")
-        c.info("nsec_selectors", f"The zone's DNSSEC records (NSEC) name {len(nsec_sels)} selector(s) under {base}: "
+        c.info("nsec_selectors", f"The zone's DNSSEC records (NSEC) name {len(nsec_sels)} selector(s) under {base}"
+               + (" (the complete list)" if nsec_complete else "") + ": "
                + ", ".join(nsec_sels[:15]) + (" …" if len(nsec_sels) > 15 else ""),
                "Signed zones using plain NSEC list their names in order; these were read from that chain.")
     ct_ok = None
@@ -713,7 +721,7 @@ async def run(ctx: Ctx) -> CheckResult:
                                                                                  if not e["revoked"]))
         else:
             c.warn("no_active", "DKIM selectors found, but none has a usable key (all revoked or invalid)")
-        if node_state in ("present", "unreliable") and not s.dkim_selectors:
+        if node_state in ("present", "unreliable") and not s.dkim_selectors and not nsec_complete:
             c.info("partial", "Other selectors may exist that could not be guessed")
     elif no_mail:
         c.confidence = "high" if node_state == "absent" or wildcard_revoked else "medium"
@@ -764,6 +772,8 @@ async def run(ctx: Ctx) -> CheckResult:
     c.data.update(
         domainkey_node=node_state,
         domainkey_node_source=node_source,
+        nsec_selectors=nsec_sels,
+        nsec_complete=nsec_complete,
         wildcard=bool(wildcard_records or wildcard_cname or wildcard_other),
         selectors=selectors_out,
         selectors_tried=len(cands.order),
