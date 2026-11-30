@@ -431,3 +431,73 @@ def test_nxname_marks_a_missing_name_even_with_noerror():
 
         ctx.dns.query_server = fake
         assert run(_authoritative_answer(ctx, "_domainkey.example.com")) == expect
+
+
+def _nsec_ctx(chain):
+    """A ctx whose nameserver answers DNSSEC queries from a sorted NSEC chain."""
+    import dns.flags
+    import dns.message
+    import dns.name
+    import dns.rcode
+    import dns.rrset
+
+    ctx = make_ctx({"irs-20130926._domainkey.example.com": {"TXT": [f"v=DKIM1; k=rsa; p={P2048}"]}})
+    ctx.dns.backend.supports_direct = True
+    ctx.report.sends_mail = True
+    ctx.check("nameservers").data.update(zone="example.com", probes=[
+        {"host": "ns1.example.com", "ip": "192.0.2.53", "responding": True, "authoritative": True,
+         "rcode": "NOERROR"}])
+    names = [dns.name.from_text(n) for n in chain]
+    asked = []
+
+    async def fake(ip, name, rdtype, dnssec=False, **kw):
+        asked.append(name)
+        q = dns.name.from_text(name)
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        if q in names and not dnssec:
+            return r, ""
+        if dnssec:
+            # The NSEC whose owner is at or before q covers it.
+            i = max(i for i, n in enumerate(names) if n <= q)
+            nxt = names[(i + 1) % len(names)]
+            r.authority.append(dns.rrset.from_text(names[i], 300, "IN", "NSEC", f"{nxt} TXT RRSIG NSEC"))
+            if q not in names:
+                r.set_rcode(dns.rcode.NXDOMAIN)
+        else:
+            r.set_rcode(dns.rcode.NXDOMAIN)
+        return r, ""
+
+    ctx.dns.query_server = fake
+    return ctx, asked
+
+
+def test_selectors_are_read_from_the_nsec_chain():
+    chain = ["example.com.", "_dmarc.example.com.", "_adsp._domainkey.example.com.",
+             "irs-20130926._domainkey.example.com.", "zz-2024._domainkey.example.com.", "www.example.com."]
+    ctx, asked = _nsec_ctx(chain)
+    c = run(dkim.run(ctx))
+    assert status_of(c, "nsec_selectors") == "INFO"
+    found = {s["selector"]: s for s in c.data["selectors"]}
+    assert "irs-20130926" in found and "dnssec_nsec" in found["irs-20130926"]["found_via"]
+    from mailchecker.checks.dkim import _nsec_selectors
+    assert run(_nsec_selectors(ctx, "_domainkey.example.com")) == ["irs-20130926", "zz-2024"]
+
+
+def test_compact_denial_chain_gives_no_selectors():
+    import dns.flags
+    import dns.message
+    import dns.rrset
+
+    from mailchecker.checks.dkim import _nsec_selectors
+
+    ctx, _ = _nsec_ctx(["example.com."])
+
+    async def fake(ip, name, rdtype, dnssec=False, **kw):
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        r.authority.append(dns.rrset.from_text(name, 300, "IN", "NSEC", f"\\000.{name} RRSIG NSEC"))
+        return r, ""
+
+    ctx.dns.query_server = fake
+    assert run(_nsec_selectors(ctx, "_domainkey.example.com")) == []

@@ -44,6 +44,7 @@ class Settings:
     blocklists: bool = True
     rdap: bool = True  # domain expiry + MX IP ownership
     dkim_ct: bool = False  # certificate transparency search for DKIM selectors
+    dkim_nsec: bool = True  # read selector names from the zone's NSEC records (DNSSEC)
     dkim_selectors: list[str] = field(default_factory=list)  # always tried
     dkim_brute: bool = True  # try the built-in common-selector list
     whois: bool = True  # port-43 WHOIS when RDAP has no registration data
@@ -89,6 +90,7 @@ class Settings:
         s.relay_from = os.environ.get("MAILCHECKER_RELAY_FROM", s.relay_from) or s.relay_from
         s.relay_to = os.environ.get("MAILCHECKER_RELAY_TO", s.relay_to) or s.relay_to
         s.dkim_ct = _env_bool("MAILCHECKER_DKIM_CT", s.dkim_ct)
+        s.dkim_nsec = _env_bool("MAILCHECKER_DKIM_NSEC", s.dkim_nsec)
         s.rdap = _env_bool("MAILCHECKER_RDAP", s.rdap)
         s.whois = _env_bool("MAILCHECKER_WHOIS", s.whois)
         s.bimi_roots = os.environ.get("MAILCHECKER_BIMI_ROOTS", "").strip()

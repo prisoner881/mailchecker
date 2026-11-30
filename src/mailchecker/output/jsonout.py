@@ -28,6 +28,7 @@ def document(reports: list[DomainReport], settings: Settings | None = None) -> d
             "blocklists": settings.blocklists,
             "rdap": settings.rdap,
             "dkim_ct": settings.dkim_ct,
+            "dkim_nsec": settings.dkim_nsec,
             "dkim_selectors": settings.dkim_selectors,
         }
     return doc

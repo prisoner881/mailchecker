@@ -348,6 +348,62 @@ async def _authoritative_answer(ctx: Ctx, name: str) -> tuple[str, bool] | None:
     return None
 
 
+NSEC_WALK_LIMIT = 40  # NSEC records followed under _domainkey at most
+
+
+async def _nsec_selectors(ctx: Ctx, base: str) -> list[str]:
+    """Selector names read from the zone's NSEC chain under ``base``.
+
+    A zone signed with plain NSEC (not NSEC3, not compact denial) proves a
+    name missing with an NSEC record naming the next name that exists. Asking
+    for _domainkey and then for the name just after each "next" name walks
+    the names under _domainkey in order. Asked of one of the domain's
+    nameservers directly; nothing is returned for unsigned, NSEC3 or
+    compact-denial zones (their NSEC "next" names are synthetic)."""
+    import dns.name
+    import dns.rdatatype
+
+    s = ctx.settings
+    if not s.dkim_nsec or s.passive or not ctx.dns.supports_direct:
+        return []
+    ns = ctx.data("nameservers")
+    zone = ns.get("zone") or ""
+    if not zone or not base.endswith("." + zone):
+        return []
+    ip = next((p["ip"] for p in ns.get("probes") or []
+               if p.get("responding") and p.get("authoritative") and p.get("rcode") == "NOERROR"), None)
+    if not ip:
+        return []
+    basen = dns.name.from_text(base)
+    found: list[str] = []
+    qname = basen
+    for _ in range(NSEC_WALK_LIMIT):
+        resp, _ = await ctx.dns.query_server(ip, qname.to_text(), "TXT", dnssec=True)
+        if resp is None:
+            break
+        ahead = None
+        for rrset in list(resp.authority) + list(resp.answer):
+            if rrset.rdtype != dns.rdatatype.NSEC:
+                continue
+            for r in rrset:
+                nxt = r.next
+                if nxt.labels and nxt.labels[0] == b"\x00":
+                    return found  # compact denial: "next" names are made up
+                if nxt != basen and nxt.is_subdomain(basen):
+                    rel = nxt.relativize(basen).to_text()
+                    if not rel.startswith("_") and rel not in found:
+                        found.append(rel)  # _adsp and other underscore names are not selectors
+                    if ahead is None or nxt > ahead:
+                        ahead = nxt
+        if ahead is None:
+            break  # no NSEC, or the chain has left _domainkey
+        nq = dns.name.Name((b"\x00",) + ahead.labels)  # the name just after "ahead"
+        if nq == qname:
+            break
+        qname = nq
+    return found
+
+
 NXNAME = 128  # RFC 9824: in an NSEC type list, marks a name that does not exist
 
 
@@ -481,6 +537,12 @@ async def run(ctx: Ctx) -> CheckResult:
         p = providers.from_dkim_cname(wildcard_cname)
         if p:
             cands.add(p.selectors, f"wildcard:{p.label}")
+    nsec_sels = await _nsec_selectors(ctx, base)
+    if nsec_sels:
+        cands.add(nsec_sels, "dnssec_nsec")
+        c.info("nsec_selectors", f"The zone's DNSSEC records (NSEC) name {len(nsec_sels)} selector(s) under {base}: "
+               + ", ".join(nsec_sels[:15]) + (" …" if len(nsec_sels) > 15 else ""),
+               "Signed zones using plain NSEC list their names in order; these were read from that chain.")
     ct_ok = None
     if s.dkim_ct and node_state != "absent":
         ct_sels, ct_ok = await _ct_selectors(ctx)

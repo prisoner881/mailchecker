@@ -68,10 +68,18 @@ def network_owner(obj: dict | None) -> str:
     return name.strip() if isinstance(name, str) else ""
 
 
-async def ip_owner(run, ip: str) -> str:
+async def ip_owner_status(run, ip: str) -> tuple[str, str]:
+    """(owner, status) for the network holding ``ip``; status as for
+    fetch_status. Failed lookups are not cached, so a later domain retries."""
     if ip in run.rdap_ip:
-        return run.rdap_ip[ip]
-    obj = await fetch(run.http, f"ip/{ip}")
+        return run.rdap_ip[ip], "ok"
+    obj, status = await fetch_status(run.http, f"ip/{ip}")
     owner = network_owner(obj)
-    run.rdap_ip[ip] = owner
+    if status in ("ok", "not_found"):
+        run.rdap_ip[ip] = owner
+    return owner, status
+
+
+async def ip_owner(run, ip: str) -> str:
+    owner, _ = await ip_owner_status(run, ip)
     return owner

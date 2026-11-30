@@ -333,7 +333,22 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
             seen = sorted((gips - actual) & resolver) if published else []
             also = (f" This host's resolver also returns {', '.join(seen)} for {host}, so resolvers that answer "
                     "from glue do use it.") if seen else ""
-            if not gips & actual:
+            others = set()
+            for h, a in ns_ips.items():
+                if h != host:
+                    others |= set(a)
+            for h, a in zip(hosts_g, auth):
+                if h != host and a:
+                    others |= a
+            if not gips & actual and gips <= others:
+                # The glue holds other nameservers' addresses (often swapped
+                # between two hosts): queries still reach a server for the zone.
+                c.warn("swapped_glue", f"Glue for {host} at the parent ({', '.join(sorted(gips))}) is the address of "
+                       f"another of the zone's nameservers, not its own ({', '.join(sorted(actual))})",
+                       "Lookups still work, since the address serves the zone, but the server named is never "
+                       "queried and losing the other server takes out both entries; correct the glue at the "
+                       "registrar." + also)
+            elif not gips & actual:
                 c.fail("bad_glue", f"Glue for {host} at the parent ({', '.join(sorted(gips))}) does not match "
                        f"its address ({', '.join(sorted(actual))})", also.strip())
             else:

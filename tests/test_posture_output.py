@@ -52,7 +52,7 @@ def test_json_document():
     buf = io.StringIO()
     jsonout.write(buf, [sample_report()])
     doc = json.loads(buf.getvalue())
-    assert doc["tool"] == "mailchecker 1.0.9"
+    assert doc["tool"] == "mailchecker 1.1.0"
     d = doc["domains"][0]
     assert d["overall_status"] == "FAIL" and d["checks"]["spf"]["findings"][0]["id"] == "spf.x"
 
@@ -85,3 +85,19 @@ def test_neutral_or_missing_all_without_enforcing_dmarc_warns():
         ctx.check("spf").data.update(record="v=spf1 mx ?all", authorizes_senders=True, effective_all=eall)
         ctx.check("dmarc").data.update(record="v=DMARC1; p=none", policy="none", enforcing=False)
         assert status_of(posture.run(ctx), "softfail_no_dmarc") == "WARN"
+
+
+def test_console_shows_the_reason_for_an_info_status():
+    from rich.console import Console
+
+    from mailchecker.models import DomainReport, new_check
+
+    rep = DomainReport(domain="example.com", evaluated_utc="2026-01-01T00:00:00+00:00", mail_profile="active",
+                       sends_mail=True, input_index=1)
+    dkim = new_check("dkim")
+    dkim.ok("none_needed", "none needed")
+    dkim.info("resolver_disagrees", "the resolver disagrees")  # not a key INFO, but the only reason for INFO
+    rep.checks = {"dkim": dkim}
+    buf = io.StringIO()
+    console.render(Console(file=buf, width=160, force_terminal=False), [rep])
+    assert "the resolver disagrees" in buf.getvalue()

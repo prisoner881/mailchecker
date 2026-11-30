@@ -7,6 +7,38 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.1.0 — 2026-11-30
+
+### Added
+- **DKIM selectors read from DNSSEC records.** A zone signed with plain
+  NSEC proves names missing by naming the next name that exists, so the
+  names under `_domainkey` can be read in order. The tool now walks that
+  chain (asked of one of the domain's nameservers directly, at most 40
+  steps) and tries every selector it names (`found_via: dnssec_nsec`,
+  reported as `dkim.nsec_selectors`, INFO). Unsigned zones, NSEC3 and
+  compact denial reveal nothing, and underscore names such as `_adsp` are
+  skipped. In the 400-domain test, one government domain's key was under a
+  selector that 220 guesses missed. `--no-dkim-nsec` (or
+  `MAILCHECKER_DKIM_NSEC=0`) turns this off; the JSON settings record it.
+
+### Changed
+- **Swapped glue is a WARN** (`nameservers.swapped_glue`). Glue that holds
+  another of the zone's nameservers' addresses instead of the host's own
+  (typically swapped between two hosts) was a FAIL (`bad_glue`); lookups
+  still reach a server for the zone, so it is now a WARN. Glue pointing
+  anywhere else is still a FAIL.
+
+### Fixed
+- **Failed network-owner lookups were silent.** When the RDAP lookup of the
+  MX addresses' network owner failed, the "belong(s) to" line was simply
+  left out. It is now reported (`mx.rdap_unavailable`, INFO), and failed
+  lookups are no longer cached for the rest of the run, so later domains on
+  the same network retry. The JSON data lists them (`network_owner_failed`).
+- **A check with an INFO status could show no reason in the console.** When
+  the only INFO findings were ones the console hides without `-v` (such as
+  `dkim.resolver_disagrees`), the check showed INFO with nothing under it.
+  Those findings are now shown when they are the reason for the status.
+
 ## 1.0.9 — 2026-11-30
 
 ### Fixed

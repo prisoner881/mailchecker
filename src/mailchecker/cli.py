@@ -77,6 +77,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="DKIM selector known to be in use (repeatable, comma-separated allowed)")
     dk.add_argument("--dkim-ct", action="store_true",
                     help="also search Certificate Transparency logs for DKIM selector names")
+    dk.add_argument("--no-dkim-nsec", action="store_true",
+                    help="don't read selector names from the zone's DNSSEC (NSEC) records")
     dk.add_argument("--no-dkim-guess", action="store_true",
                     help="only try supplied and service-derived selectors, not the common list")
 
@@ -123,6 +125,8 @@ def apply_args(settings: Settings, args: argparse.Namespace) -> Settings:
         s.dkim_selectors = s.dkim_selectors + _csv_list(args.selector)
     if args.dkim_ct:
         s.dkim_ct = True
+    if args.no_dkim_nsec:
+        s.dkim_nsec = False
     if args.no_dkim_guess:
         s.dkim_brute = False
     if args.workers:

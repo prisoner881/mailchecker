@@ -143,12 +143,15 @@ async def run(ctx: Ctx) -> CheckResult:
             if p:
                 found[p.key] = p.label
     owners: dict[str, str] = {}
+    owner_failed: dict[str, str] = {}
     network_keys: list[str] = []
     if not found and ctx.settings.rdap:
         for host in hosts[:3]:
             v4 = [i for i in host_ips.get(host, []) if ":" not in i and is_public_ip(i)]
             if v4:
-                owner = await rdap.ip_owner(ctx.run, v4[0])
+                owner, status = await rdap.ip_owner_status(ctx.run, v4[0])
+                if status.startswith("error"):
+                    owner_failed[v4[0]] = status
                 if owner:
                     owners[host] = owner
                     p = providers.from_network_owner(owner)
@@ -159,6 +162,11 @@ async def run(ctx: Ctx) -> CheckResult:
     elif owners:
         what = "The address mail falls back to" if report.mail_profile == "implicit_mx" else "MX addresses"
         c.info("network_owner", f"{what} belong(s) to: " + ", ".join(sorted(set(owners.values()))))
+    if owner_failed:
+        what = "the address mail falls back to" if report.mail_profile == "implicit_mx" else "MX address(es)"
+        c.info("rdap_unavailable", f"The network owner of {what} {', '.join(owner_failed)} could not be looked up "
+               f"(RDAP {next(iter(owner_failed.values()))})", "Retry later; the registry's RDAP service may be "
+               "rate-limiting. Without it, DKIM selectors hinted by the hosting network are not tried.")
 
     if not c.problems() and records:
         c.ok("valid", f"{len(hosts)} MX host(s) resolve correctly")
@@ -171,6 +179,7 @@ async def run(ctx: Ctx) -> CheckResult:
         inbound_providers=list(found.values()),
         inbound_provider_keys=list(found),
         network_owners=owners,
+        network_owner_failed=owner_failed,
         network_provider_keys=network_keys,
     )
     return c

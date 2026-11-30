@@ -36,7 +36,12 @@ def domain_panel(rep: DomainReport, verbose: bool = False) -> Panel:
             body.append(key, style="dim")
         shown = [f for f in c.findings if verbose or f.status not in (Status.PASS,)]
         if not verbose:
-            shown = [f for f in shown if f.status != Status.INFO or f.id.split(".", 1)[1] in _KEY_INFO]
+            key_shown = [f for f in shown if f.status != Status.INFO or f.id.split(".", 1)[1] in _KEY_INFO]
+            # A check whose status is INFO must show at least one INFO finding,
+            # or the status has no visible reason.
+            if c.status == Status.INFO and not any(f.status == Status.INFO for f in key_shown):
+                key_shown = shown
+            shown = key_shown
         for f in shown:
             if body:
                 body.append("\n")
@@ -70,6 +75,7 @@ _KEY_INFO = {
     "relay_inconclusive", "direct_skipped", "missing", "sender_id", "macros", "rdap_unavailable",
     "lookup_count", "void_count", "banner_ptr", "uceprotect3", "legacy_policy", "no_vmc", "alias",
     "primary_not_in_ns", "mark_type", "no_expiry", "score_senderscore", "soa_internal_name",
+    "nsec_selectors",
 }
 
 

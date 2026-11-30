@@ -473,3 +473,27 @@ def test_mismatched_reply_gets_a_delayed_retry(monkeypatch):
     ctx.dns.backend.supports_direct = True
     resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "SOA", timeout=0.1))
     assert resp is not None and err == "" and len(calls) == 2
+
+
+def test_swapped_glue_is_warn():
+    import dns.message
+    import dns.rrset
+
+    from mailchecker.checks.nameservers import _delegation
+    from mailchecker.models import new_check
+
+    ctx = make_ctx({"com": {"NS": ["a.gtld.test"]}, "a.gtld.test": {"A": ["192.0.2.1"]}})
+
+    async def fake(ip, name, rdtype, **kw):
+        r = dns.message.make_response(dns.message.make_query("example.com", "NS"))
+        for h in ("ns1", "ns2"):
+            r.authority.append(dns.rrset.from_text("example.com.", 300, "IN", "NS", f"{h}.example.com."))
+        r.additional.append(dns.rrset.from_text("ns1.example.com.", 300, "IN", "A", "192.0.2.20"))
+        r.additional.append(dns.rrset.from_text("ns2.example.com.", 300, "IN", "A", "192.0.2.10"))
+        return r, ""
+
+    ctx.dns.query_server = fake
+    c = new_check("nameservers")
+    asyncio.run(_delegation(ctx, c, "example.com", ["ns1.example.com", "ns2.example.com"],
+                            {"ns1.example.com": ["192.0.2.10"], "ns2.example.com": ["192.0.2.20"]}))
+    assert status_of(c, "swapped_glue") == "WARN" and status_of(c, "bad_glue") is None
