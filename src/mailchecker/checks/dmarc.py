@@ -34,6 +34,20 @@ def parse(record: str) -> tuple[dict[str, str], list[str], list[str]]:
     return tags, dups, bad
 
 
+def missing_separators(record: str) -> list[tuple[str, str]]:
+    """(tag, following tag) pairs where a known tag follows another tag's value
+    with no ';' between them, e.g. "rua=mailto:a@x ruf=mailto:b@x"."""
+    out = []
+    for part in record.split(";"):
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        for m in re.finditer(r"\s([a-z]{1,5})\s*=", v, re.IGNORECASE):
+            if m.group(1).lower() in KNOWN_TAGS:
+                out.append((k.strip().lower(), m.group(1).lower()))
+    return out
+
+
 def find_dmarc(records: list[str]) -> list[str]:
     return [r for r in records if re.match(r"^\s*v\s*=\s*DMARC1\s*(;|$)", r, re.IGNORECASE)]
 
@@ -86,6 +100,11 @@ async def run(ctx: Ctx) -> CheckResult:
     for k in tags:
         if k not in KNOWN_TAGS:
             c.warn("unknown_tag", f"Unknown DMARC tag '{k}' is ignored by receivers")
+    glued = missing_separators(record)
+    for prev, nxt in glued:
+        c.warn("missing_separator", f"Missing ';' before '{nxt}=': receivers read it as part of the {prev}= value, "
+               f"so {nxt}= is ignored" + (" and the reporting address is invalid" if prev in ("rua", "ruf") else ""),
+               "Separate DMARC tags with semicolons.")
 
     if inherited:
         c.info("inherited", f"No record at _dmarc.{domain}; the organizational domain's policy ({org}) applies")
@@ -162,6 +181,8 @@ async def run(ctx: Ctx) -> CheckResult:
             continue
         for uri in [u.strip() for u in tags[tag].split(",") if u.strip()]:
             m = _MAILTO.match(uri)
+            if not m and any(prev == tag for prev, _ in glued):
+                continue  # already reported as a missing separator
             if not m:
                 c.warn(f"{tag}_uri", f"{tag} destination '{uri}' is not a mailto: URI; receivers will not use it")
                 continue

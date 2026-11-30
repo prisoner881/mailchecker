@@ -206,3 +206,55 @@ def test_zone_transfer_needs_more_than_a_lone_soa():
         c = new_check("nameservers")
         asyncio.run(_axfr(ctx, c, "example.com", "ns1.example.com", "192.0.2.53"))
         assert status_of(c, "zone_transfer") == expected
+
+
+def _parent_response(glue):
+    import dns.message
+    import dns.rrset
+
+    q = dns.message.make_query("example.com", "NS")
+    r = dns.message.make_response(q)
+    r.authority.append(dns.rrset.from_text("example.com.", 300, "IN", "NS", "ns1.example.com."))
+    for addr in glue:
+        r.additional.append(dns.rrset.from_text("ns1.example.com.", 300, "IN", "AAAA" if ":" in addr else "A", addr))
+    return r
+
+
+def test_glue_extra_address_is_warn_and_no_overlap_is_fail():
+    from mailchecker.checks.nameservers import _delegation
+    from mailchecker.models import new_check
+
+    zone = {"com": {"NS": ["a.gtld.test"]}, "a.gtld.test": {"A": ["192.0.2.1"]}}
+    for glue, fid, status in ((["192.0.2.10", "2001:db8::1"], "extra_glue", "WARN"),
+                              (["192.0.2.99"], "bad_glue", "FAIL")):
+        ctx = make_ctx(zone)
+
+        async def fake(ip, name, rdtype, **kw):
+            return _parent_response(glue), ""
+
+        ctx.dns.query_server = fake
+        c = new_check("nameservers")
+        asyncio.run(_delegation(ctx, c, "example.com", ["ns1.example.com"], {"ns1.example.com": ["192.0.2.10"]}))
+        assert status_of(c, fid) == status, (glue, [f.id for f in c.findings])
+
+
+def test_unreachable_nameservers_message_depends_on_root_probe():
+    import dns.message
+
+    from mailchecker.checks import nameservers as ns_mod
+
+    zone = {"example.com": {"SOA": ["ns1.example.com h.example.com 2026010101 7200 900 1209600 3600"],
+                            "NS": ["ns1.example.com"]}, "ns1.example.com": {"A": ["192.0.2.53"]}}
+    for root_answers, expect in ((True, "None of example.com's nameservers"), (False, "appears blocked")):
+        ctx = make_ctx(zone)
+        ctx.dns.backend.supports_direct = True
+
+        async def fake(ip, name, rdtype, **kw):
+            if ip == ns_mod.ROOT_SERVER and root_answers:
+                return dns.message.make_response(dns.message.make_query(".", "SOA")), ""
+            return None, "timeout"
+
+        ctx.dns.query_server = fake
+        c = run(ns_mod.run(ctx))
+        f = next(x for x in c.findings if x.id == "nameservers.unreachable_all")
+        assert f.status.value == "ERROR" and expect in f.message

@@ -14,6 +14,7 @@ from ..models import CheckResult
 # A name no authoritative-only server should answer for: if a domain's
 # nameserver resolves it, the server is an open recursive resolver.
 RECURSION_PROBE = "a.root-servers.net"
+ROOT_SERVER = "198.41.0.4"  # a.root-servers.net: a reference for "can this host send DNS queries at all"
 
 
 def dns_provider(host: str) -> str:
@@ -198,8 +199,15 @@ async def run(ctx: Ctx) -> CheckResult:
     probes = await asyncio.gather(*(probe(h, ip) for h, ip in targets))
     c.data["probes"] = probes
     if probes and not any(p["responding"] for p in probes):
-        c.error("unreachable_all", "No nameserver answered direct queries; outbound DNS (port 53) may be "
-                "blocked from this host. Authority, delegation, transfer and recursion tests skipped")
+        root, _ = await ctx.dns.query_server(ROOT_SERVER, ".", "SOA")
+        if root is None:
+            c.error("unreachable_all", "No nameserver answered direct queries, and neither did a root server: "
+                    "outbound DNS (port 53) appears blocked from this host. Authority, delegation, transfer and "
+                    "recursion tests skipped")
+        else:
+            c.error("unreachable_all", f"None of {zone}'s nameservers answered direct queries from this host (a "
+                    "root server did), so authority, delegation, transfer and recursion could not be tested",
+                    "They may filter or rate-limit queries from addresses other than resolvers'.")
         return c
     for p in probes:
         if not p["responding"]:
@@ -260,9 +268,17 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
                    f"only at parent: {', '.join(only_p) or '-'}; only in zone: {', '.join(only_c) or '-'}")
         for host, gips in glue.items():
             actual = set(ns_ips.get(host, []))
-            if actual and not gips <= actual:
+            if not actual or gips <= actual:
+                continue
+            if not gips & actual:
                 c.fail("bad_glue", f"Glue for {host} at the parent ({', '.join(sorted(gips))}) does not match "
                        f"its address ({', '.join(sorted(actual))})")
+            else:
+                extra = sorted(gips - actual)
+                c.warn("extra_glue", f"Glue for {host} at the parent includes {', '.join(extra)}, which the zone does "
+                       f"not publish for it (it publishes {', '.join(sorted(actual))})",
+                       "Resolvers using the stale glue address may get slow or failed answers if it no longer "
+                       "serves the zone; update the glue at the registrar.")
         return
 
 

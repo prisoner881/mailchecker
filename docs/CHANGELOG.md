@@ -7,6 +7,29 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.2 — 2026-11-30
+
+Fixes from the 300-domain validation run (fifteen companies per NAICS
+sector).
+
+### Fixed
+- **Glue with extra addresses was a FAIL.** When the parent's glue for a
+  nameserver includes its real address plus one the zone doesn't publish
+  (stray IPv6 glue, for example), it is now a WARN (`nameservers.extra_glue`)
+  naming the extra address. Glue with no address in common remains a FAIL.
+- **"Outbound DNS may be blocked from this host"** was reported whenever none
+  of a domain's nameservers answered direct queries, even when DNS worked for
+  every other domain. A root server is now queried first. If it answers, the
+  message says the domain's own nameservers didn't answer direct queries.
+- **A single lost UDP packet made a nameserver "not answer".** Direct queries
+  that time out are retried once.
+
+### Changed
+- **DMARC: a missing `;` between tags is named** (`dmarc.missing_separator`),
+  e.g. `rua=mailto:… ruf=mailto:…`. The tag after the gap is ignored by
+  receivers, and an affected reporting address is invalid. This replaces a
+  less specific "not a mailto: URI" warning.
+
 ## 1.0.1 — 2026-11-29
 
 Fixes from the second 100-domain validation run (five more companies per

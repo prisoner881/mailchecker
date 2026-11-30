@@ -317,19 +317,24 @@ class DNS:
         if not recursion:
             q.flags &= ~dns.flags.RD
         t = timeout or self.timeout
-        try:
-            async with self._sem:
-                self.queries += 1
-                if tcp:
-                    resp = await dns.asyncquery.tcp(q, server_ip, timeout=t)
-                else:
-                    resp = await dns.asyncquery.udp(q, server_ip, timeout=t, ignore_unexpected=True)
-                    if resp.flags & dns.flags.TC:
+        err = ""
+        for attempt in range(2):  # one retry: a single lost UDP packet is not an unresponsive server
+            try:
+                async with self._sem:
+                    self.queries += 1
+                    if tcp:
                         resp = await dns.asyncquery.tcp(q, server_ip, timeout=t)
-            return resp, ""
-        except Exception as e:  # noqa: BLE001
-            name_ = type(e).__name__
-            return None, "timeout" if "Timeout" in name_ else f"{name_}: {e}"[:160]
+                    else:
+                        resp = await dns.asyncquery.udp(q, server_ip, timeout=t, ignore_unexpected=True)
+                        if resp.flags & dns.flags.TC:
+                            resp = await dns.asyncquery.tcp(q, server_ip, timeout=t)
+                return resp, ""
+            except Exception as e:  # noqa: BLE001
+                name_ = type(e).__name__
+                err = "timeout" if "Timeout" in name_ else f"{name_}: {e}"[:160]
+                if err != "timeout":
+                    break
+        return None, err
 
 
 def _is_ip(s: str) -> bool:

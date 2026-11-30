@@ -55,3 +55,11 @@ def test_multiple_and_missing():
     assert status_of(c, "multiple") == "FAIL"
     c = run(dmarc.run(make_ctx({"example.com": {"TXT": []}})))
     assert status_of(c, "missing") == "FAIL"
+
+
+def test_missing_separator_between_tags_is_named():
+    rec = "v=DMARC1; p=none; pct=100; rua=mailto:d@example.com ruf=mailto:d@example.com"
+    c = run(dmarc.run(make_ctx(z(rec))))
+    f = next(x for x in c.findings if x.id == "dmarc.missing_separator")
+    assert f.status.value == "WARN" and "before 'ruf='" in f.message and "reporting address is invalid" in f.message
+    assert status_of(c, "rua_uri") is None  # not reported twice
