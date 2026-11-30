@@ -231,10 +231,14 @@ async def run(ctx: Ctx) -> CheckResult:
             c.error("unreachable_all", "No nameserver answered direct queries, and neither did a root server: "
                     "outbound DNS (port 53) appears blocked from this host. Authority, delegation, transfer and "
                     "recursion tests skipped")
-        else:
+        elif all(p["error"] == "timeout" for p in probes):
             c.error("unreachable_all", f"None of {zone}'s nameservers answered direct queries from this host (a "
                     "root server did), so authority, delegation, transfer and recursion could not be tested",
                     "They may filter or rate-limit queries from addresses other than resolvers'.")
+        else:
+            c.error("unreachable_all", f"None of {zone}'s nameservers gave a usable answer to direct queries from "
+                    "this host (a root server did), so authority, delegation, transfer and recursion could not be "
+                    "tested", "; ".join(f"{p['host']}: {p['error'] or 'no answer'}" for p in probes))
         return c
     for p in probes:
         if not p["responding"]:
@@ -303,22 +307,61 @@ async def _delegation(ctx: Ctx, c: CheckResult, zone: str, hosts: list[str], ns_
             only_p, only_c = sorted(parent_ns - child), sorted(child - parent_ns)
             c.warn("delegation_mismatch", "Nameservers at the parent zone and in the zone differ",
                    f"only at parent: {', '.join(only_p) or '-'}; only in zone: {', '.join(only_c) or '-'}")
-        for host, gips in glue.items():
-            actual = set(ns_ips.get(host, []))
+        # Compare glue with what the nameserver host's own zone publishes.
+        # A resolver's answer is no reference: some resolvers answer from the
+        # very glue being checked.
+        hosts_g = sorted(glue)
+        auth = await asyncio.gather(*(_authoritative_addresses(ctx, h) for h in hosts_g))
+        c.data["ns_authoritative_ips"] = {h: sorted(a) for h, a in zip(hosts_g, auth) if a is not None}
+        for host, published in zip(hosts_g, auth):
+            gips = glue[host]
+            resolver = set(ns_ips.get(host, []))
+            actual = published if published else resolver
             if not actual or gips <= actual:
                 continue
+            seen = sorted((gips - actual) & resolver) if published else []
+            also = (f" This host's resolver also returns {', '.join(seen)} for {host}, so resolvers that answer "
+                    "from glue do use it.") if seen else ""
             if not gips & actual:
                 c.fail("bad_glue", f"Glue for {host} at the parent ({', '.join(sorted(gips))}) does not match "
-                       f"its address ({', '.join(sorted(actual))})")
+                       f"its address ({', '.join(sorted(actual))})", also.strip())
             else:
                 extra = sorted(gips - actual)
-                c.warn("extra_glue", f"Glue for {host} at the parent includes {', '.join(extra)}, which the zone does "
+                c.warn("extra_glue", f"Glue for {host} at the parent includes {', '.join(extra)}, which its zone does "
                        f"not publish for it (it publishes {', '.join(sorted(actual))})",
                        "Resolvers using the stale glue address may get slow or failed answers if it no longer "
-                       "serves the zone; update the glue at the registrar.")
+                       "serves the zone; update the glue at the registrar." + also)
         return
     c.info("parent_unchecked", f"Delegation and glue not checked: none of the {parent} zone's nameservers asked"
            f" ({asked}) answered the delegation query from this host")
+
+
+async def _authoritative_addresses(ctx: Ctx, host: str) -> set[str] | None:
+    """A and AAAA records for a nameserver host, asked of its own zone's
+    nameservers directly. None when none of them gives an authoritative answer."""
+    import dns.flags
+    import dns.rcode
+    import dns.rdatatype
+
+    zone = await find_zone(ctx, host)
+    ns = await ctx.dns.query(zone, "NS")
+    if not ns.ok:
+        return None
+    for nshost in sorted(ns.records)[:3]:
+        ips, _ = await ctx.dns.addresses(nshost)
+        ip = next((i for i in ips if ":" not in i), None)
+        if not ip:
+            continue
+        addrs: set[str] = set()
+        for rdtype in ("A", "AAAA"):
+            resp, _ = await ctx.dns.query_server(ip, host, rdtype)
+            if resp is None or not resp.flags & dns.flags.AA or resp.rcode() != dns.rcode.NOERROR:
+                break
+            addrs.update(r.address for rrset in resp.answer
+                         if rrset.rdtype in (dns.rdatatype.A, dns.rdatatype.AAAA) for r in rrset)
+        else:
+            return addrs
+    return None
 
 
 async def _axfr(ctx: Ctx, c: CheckResult, zone: str, host: str, ip: str) -> None:

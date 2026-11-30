@@ -359,3 +359,75 @@ def test_direct_query_falls_back_to_tcp(monkeypatch):
     ctx.dns.backend.supports_direct = True
     resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "NS", timeout=0.1))
     assert resp is not None and err == "" and calls == ["udp", "udp", "tcp"]
+
+
+def test_glue_is_compared_with_the_hosts_own_zone_not_the_resolver():
+    # The resolver answers from the stale glue (it returns the extra IPv6
+    # address too); the host's own zone publishes only the IPv4 address.
+    import dns.flags
+    import dns.message
+    import dns.rrset
+
+    from mailchecker.checks.nameservers import _delegation
+    from mailchecker.models import new_check
+
+    zone = {"com": {"NS": ["a.gtld.test"]}, "a.gtld.test": {"A": ["192.0.2.1"]},
+            "example.com": {"SOA": ["ns1.example.com h.example.com 1 7200 900 1209600 3600"],
+                            "NS": ["ns1.example.com"]},
+            "ns1.example.com": {"A": ["192.0.2.10"], "AAAA": ["2001:db8::1"]}}
+    ctx = make_ctx(zone)
+
+    async def fake(ip, name, rdtype, **kw):
+        if ip == "192.0.2.1":
+            return _parent_response(["192.0.2.10", "2001:db8::1"]), ""
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        if rdtype == "A":
+            r.answer.append(dns.rrset.from_text(name, 300, "IN", "A", "192.0.2.10"))
+        return r, ""
+
+    ctx.dns.query_server = fake
+    c = new_check("nameservers")
+    asyncio.run(_delegation(ctx, c, "example.com", ["ns1.example.com"],
+                            {"ns1.example.com": ["192.0.2.10", "2001:db8::1"]}))
+    f = next(x for x in c.findings if x.id == "nameservers.extra_glue")
+    assert f.status.value == "WARN" and "2001:db8::1" in f.message
+    assert "resolver also returns 2001:db8::1" in f.detail
+    assert c.data["ns_authoritative_ips"] == {"ns1.example.com": ["192.0.2.10"]}
+
+
+def test_mismatched_reply_is_retried_and_described(monkeypatch):
+    import dns.asyncquery
+    import dns.message
+    import dns.query
+
+    from mailchecker import dns as mdns
+
+    async def bad_udp(q, where, **kw):
+        raise dns.query.BadResponse
+
+    async def no_tcp(q, where, **kw):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(dns.asyncquery, "udp", bad_udp)
+    monkeypatch.setattr(dns.asyncquery, "tcp", no_tcp)
+    ctx = make_ctx({})
+    ctx.dns.backend.supports_direct = True
+
+    # A good reply on the second try is used.
+    async def good_raw(q, ip, t):
+        return dns.message.make_response(q)
+
+    monkeypatch.setattr(mdns, "_raw_udp", good_raw)
+    resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "SOA", timeout=0.1))
+    assert resp is not None and err == ""
+
+    # A bad one is described.
+    async def bad_raw(q, ip, t):
+        r = dns.message.make_response(q)
+        r.question = []
+        return r
+
+    monkeypatch.setattr(mdns, "_raw_udp", bad_raw)
+    resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "SOA", timeout=0.1))
+    assert resp is None and "no question section" in err and "rcode NOERROR" in err

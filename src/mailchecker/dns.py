@@ -312,6 +312,7 @@ class DNS:
         import dns.asyncquery
         import dns.flags
         import dns.message
+        import dns.query
 
         # EDNS with a 1232-byte buffer: without it, answers are capped at 512
         # bytes and servers drop optional sections (such as glue) to fit.
@@ -331,6 +332,21 @@ class DNS:
                         if resp.flags & dns.flags.TC:
                             resp = await dns.asyncquery.tcp(q, server_ip, timeout=t)
                 return resp, ""
+            except dns.query.BadResponse:
+                # A reply that doesn't match the query. Ask once more without
+                # matching, to keep a good reply from an erratic server or
+                # record what the bad one looked like.
+                try:
+                    async with self._sem:
+                        self.queries += 1
+                        raw = await _raw_udp(q, server_ip, t)
+                except Exception:  # noqa: BLE001
+                    raw = None
+                if raw is not None and q.is_response(raw) and not raw.flags & dns.flags.TC:
+                    return raw, ""
+                err = ("BadResponse: the reply did not match the query"
+                       + (f" ({reply_mismatch(q, raw)})" if raw is not None and not q.is_response(raw) else ""))
+                break
             except Exception as e:  # noqa: BLE001
                 name_ = type(e).__name__
                 err = "timeout" if "Timeout" in name_ else f"{name_}: {e}"[:160]
@@ -346,6 +362,49 @@ class DNS:
             except Exception:  # noqa: BLE001 - keep the UDP error, it is the more telling one
                 pass
         return None, err
+
+
+async def _raw_udp(q, server_ip: str, timeout: float):
+    """Send ``q`` over UDP and return the first reply from ``server_ip``
+    without checking that it answers the query."""
+    import socket
+    import time
+
+    import dns.asyncbackend
+    import dns.asyncquery
+    import dns.inet
+
+    backend = dns.asyncbackend.get_default_backend()
+    af = dns.inet.af_for_address(server_ip)
+    dest = dns.inet.low_level_address_tuple((server_ip, 53), af)
+    connect = (server_ip, 53) if backend.datagram_connection_required() else None
+    expiration = time.time() + timeout
+    async with await backend.make_socket(af, socket.SOCK_DGRAM, 0, None, connect) as s:
+        await dns.asyncquery.send_udp(s, q.to_wire(), dest, expiration)
+        r, _, _ = await dns.asyncquery.receive_udp(s, dest, expiration, True)
+    return r
+
+
+def reply_mismatch(q, r) -> str:
+    """Why reply ``r`` does not answer query ``q``, in words."""
+    import dns.flags
+    import dns.opcode
+    import dns.rcode
+    import dns.rdatatype
+
+    why = []
+    if not r.flags & dns.flags.QR:
+        why.append("not marked as a response")
+    if r.id != q.id:
+        why.append(f"query id {r.id} instead of {q.id}")
+    if dns.opcode.from_flags(r.flags) != dns.opcode.from_flags(q.flags):
+        why.append("different opcode")
+    if not r.question:
+        why.append("no question section")
+    elif not why:
+        why.append("question was " + ", ".join(f"{rr.name.to_text().rstrip('.') or '.'} "
+                                              f"{dns.rdatatype.to_text(rr.rdtype)}" for rr in r.question))
+    return "; ".join(why) + f"; rcode {dns.rcode.to_text(r.rcode())}"
 
 
 def _is_ip(s: str) -> bool:

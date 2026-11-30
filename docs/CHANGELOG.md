@@ -7,6 +7,29 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.5 — 2026-11-30
+
+Fixes from re-testing the 1.0.4 changes.
+
+### Fixed
+- **Stale glue could be hidden by the resolver.** Glue was compared with
+  the nameserver addresses this host's resolver returned, and some
+  resolvers answer from the parent's glue itself, so stale glue matched
+  itself. Glue is now compared with the A and AAAA records published by
+  the nameserver host's own zone, asked of that zone's nameservers
+  directly; the resolver's answer is used only when they can't be asked.
+  When the resolver also returns the stale address, the finding's detail
+  says so. Those addresses are recorded in the JSON data
+  (`ns_authoritative_ips`).
+- **Replies that don't match the query are retried, then described.** A
+  nameserver reply that doesn't match the question is retried once, and a
+  good second reply is used. If it still doesn't match, the error says how
+  it differed (no question section, a different query ID or question) and
+  gives the reply's response code.
+- **Wording when every nameserver gave unusable replies.** The report said
+  none of them "answered"; it now says none gave a usable answer, and lists
+  each server's error.
+
 ## 1.0.4 — 2026-11-30
 
 Fixes from re-testing the 1.0.3 changes.
