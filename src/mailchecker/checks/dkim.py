@@ -319,12 +319,40 @@ async def _lookup_selector(ctx: Ctx, selector: str) -> dict:
     return res
 
 
+async def _authoritative_node(ctx: Ctx, base: str) -> str | None:
+    """'absent' or 'present' for ``base`` from one of the domain's nameservers
+    that answered properly in the nameserver check, asked directly. None when
+    direct queries aren't possible or no authoritative answer comes back."""
+    import dns.flags
+    import dns.rcode
+
+    if ctx.settings.passive or not ctx.dns.supports_direct:
+        return None
+    ns = ctx.data("nameservers")
+    zone = ns.get("zone") or ""
+    if not zone or not base.endswith("." + zone):
+        return None
+    sound = [p for p in ns.get("probes") or []
+             if p.get("responding") and p.get("authoritative") and p.get("rcode") == "NOERROR"]
+    for p in sound[:2]:
+        resp, _ = await ctx.dns.query_server(p["ip"], base, "TXT")
+        if resp is None or not resp.flags & dns.flags.AA:
+            continue  # no answer, or a referral to a delegated _domainkey zone
+        if resp.rcode() == dns.rcode.NXDOMAIN:
+            return "absent"
+        if resp.rcode() == dns.rcode.NOERROR:
+            return "present"
+    return None
+
+
 async def run(ctx: Ctx) -> CheckResult:
     c = ctx.check("dkim")
     s = ctx.settings
     base = f"{DOMAINKEY}.{ctx.domain}"
 
-    # 1. Does anything exist under _domainkey?
+    # 1. Does anything exist under _domainkey? The domain's own nameservers
+    # are asked when possible: RFC 8020 is about their answer, and a
+    # resolver may answer from its cache of names below _domainkey.
     dk = await ctx.dns.txt(base)
     if dk.failed:
         node_state = "unknown"
@@ -332,6 +360,16 @@ async def run(ctx: Ctx) -> CheckResult:
         node_state = "absent"
     else:
         node_state = "present"
+    node_source = "resolver"
+    auth_state = await _authoritative_node(ctx, base)
+    if auth_state:
+        node_source = "nameservers"
+        if node_state in ("absent", "present") and auth_state != node_state:
+            word = {"absent": "NXDOMAIN (does not exist)", "present": "that it exists"}
+            c.info("resolver_disagrees", f"This host's resolver answers {word[node_state]} for {base}, but the "
+                   f"domain's nameservers answer {word[auth_state]}; the nameservers' answer is used",
+                   "The resolver is probably answering from its cache.")
+        node_state = auth_state
     legacy = [r for r in dk.records if re.search(r"(^|;)\s*o\s*=", r, re.IGNORECASE)]
     if legacy:
         c.info("legacy_policy", f"Obsolete DomainKeys policy record at {base} (ignored by receivers)", legacy[0])
@@ -618,6 +656,7 @@ async def run(ctx: Ctx) -> CheckResult:
 
     c.data.update(
         domainkey_node=node_state,
+        domainkey_node_source=node_source,
         wildcard=bool(wildcard_records or wildcard_cname or wildcard_other),
         selectors=selectors_out,
         selectors_tried=len(cands.order),

@@ -8,14 +8,14 @@ from mailchecker.cli import build_parser, main, output_format
 
 
 def test_version_is_1_0_4():
-    assert __version__ == "1.0.6"
-    assert BANNER == "mailchecker 1.0.6"
+    assert __version__ == "1.0.7"
+    assert BANNER == "mailchecker 1.0.7"
 
 
 def test_version_flag(capsys):
     with pytest.raises(SystemExit):
         main(["--version"])
-    assert capsys.readouterr().out.strip() == "mailchecker 1.0.6"
+    assert capsys.readouterr().out.strip() == "mailchecker 1.0.7"
 
 
 def test_banner_on_a_terminal_is_framed_and_names_the_tool():
@@ -24,7 +24,7 @@ def test_banner_on_a_terminal_is_framed_and_names_the_tool():
     buf = io.StringIO()
     render(Console(file=buf, force_terminal=True, width=100, color_system="truecolor"))
     out = buf.getvalue()
-    assert "mailchecker" in out and "v1.0.6" in out
+    assert "mailchecker" in out and "v1.0.7" in out
     assert "Checks a domain's mail DNS" in out and "open-relay probe runs only when asked" in out
     assert "╭" in out and "\x1b[" in out  # framed and coloured
 
@@ -34,14 +34,14 @@ def test_banner_off_a_terminal_is_the_plain_line():
 
     buf = io.StringIO()
     render(Console(file=buf, force_terminal=False))
-    assert buf.getvalue() == "mailchecker 1.0.6\n"
+    assert buf.getvalue() == "mailchecker 1.0.7\n"
 
 
 def test_banner_goes_to_stderr_and_no_domains_is_exit_2(capsys):
     assert main([]) == 2
     out, err = capsys.readouterr()
-    assert err.splitlines()[0] == "mailchecker 1.0.6"
-    assert "mailchecker 1.0.6" not in out
+    assert err.splitlines()[0] == "mailchecker 1.0.7"
+    assert "mailchecker 1.0.7" not in out
 
 
 def test_output_format_from_extension():

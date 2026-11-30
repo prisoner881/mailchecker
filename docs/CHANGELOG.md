@@ -7,6 +7,21 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.7 — 2026-11-30
+
+### Fixed
+- **Whether `_domainkey` exists is asked of the domain's own nameservers.**
+  The answer came from this host's resolver, which may answer from its
+  cache: one that had cached selector records below `_domainkey` answered
+  that the name exists, hiding an RFC 8020 violation and changing which
+  selectors were tried. When direct queries are possible, one of the
+  domain's nameservers that answered properly in the nameserver check is
+  now asked; the resolver's answer is used only when that isn't possible
+  (`--passive`, `--dns doh`) or no authoritative answer comes back. A
+  resolver that disagrees is reported (`dkim.resolver_disagrees`, INFO), and
+  the JSON data records where the answer came from
+  (`domainkey_node_source`).
+
 ## 1.0.6 — 2026-11-30
 
 ### Changed

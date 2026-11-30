@@ -329,3 +329,38 @@ def test_cname_target_with_invalid_characters_is_a_typo_not_a_takeover():
 def test_truncated_base64_length_is_named():
     msgs = [m for st, i, m in analyze_key("v=DKIM1; p=" + "A" * 113)["issues"] if i == "bad_base64"]
     assert msgs and "truncated or corrupted" in msgs[0] and "113 characters" in msgs[0]
+
+
+def test_domainkey_node_is_taken_from_the_nameservers_not_the_resolver():
+    # The resolver says _domainkey exists (it has names below it cached); the
+    # domain's nameserver says NXDOMAIN: that is the RFC 8020 violation.
+    import dns.flags
+    import dns.message
+    import dns.rcode
+
+    zone = {"s1._domainkey.example.com": {"TXT": [f"v=DKIM1; p={P2048}"]}}
+    ctx = make_ctx(zone)
+    ctx.dns.backend.supports_direct = True
+    ctx.report.sends_mail = True
+    ctx.check("spf").data["sending_service_keys"] = ["sendgrid"]
+    ctx.check("nameservers").data.update(zone="example.com", probes=[
+        {"host": "ns1.example.com", "ip": "192.0.2.53", "responding": True, "authoritative": True,
+         "rcode": "NOERROR"}])
+
+    async def fake(ip, name, rdtype, **kw):
+        r = dns.message.make_response(dns.message.make_query(name, rdtype))
+        r.flags |= dns.flags.AA
+        r.set_rcode(dns.rcode.NXDOMAIN)
+        return r, ""
+
+    ctx.dns.query_server = fake
+    c = run(dkim.run(ctx))
+    assert status_of(c, "resolver_disagrees") == "INFO"
+    assert c.data["domainkey_node"] == "noncompliant" and c.data["domainkey_node_source"] == "nameservers"
+    assert status_of(c, "rfc8020") == "WARN"
+
+    # Without direct queries, the resolver's answer stands.
+    ctx = make_ctx(zone)
+    ctx.report.sends_mail = True
+    c = run(dkim.run(ctx))
+    assert c.data["domainkey_node"] == "present" and c.data["domainkey_node_source"] == "resolver"
