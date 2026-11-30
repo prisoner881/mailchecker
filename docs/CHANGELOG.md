@@ -7,6 +7,23 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.0.6 — 2026-11-30
+
+### Changed
+- **Malformed replies from one nameserver are a WARN when the others
+  answer properly** (`nameservers.ns_unreachable`, was FAIL). Replies that
+  don't match the query, from a server whose siblings answer correctly, often
+  come from filtering or rate-limiting of addresses other than public
+  resolvers', which ordinary resolvers don't hit, or from an intermittent
+  fault. The detail says so. Timeouts, normally formed refusals (lame
+  delegation), and malformed replies from every nameserver stay FAIL or
+  ERROR as before.
+
+### Fixed
+- **A server whose reply doesn't match the query gets one more try after a
+  short pause** before it is reported, so a briefly erratic server is not
+  reported at all.
+
 ## 1.0.5 — 2026-11-30
 
 Fixes from re-testing the 1.0.4 changes.

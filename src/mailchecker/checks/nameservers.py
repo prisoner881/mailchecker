@@ -240,9 +240,20 @@ async def run(ctx: Ctx) -> CheckResult:
                     "this host (a root server did), so authority, delegation, transfer and recursion could not be "
                     "tested", "; ".join(f"{p['host']}: {p['error'] or 'no answer'}" for p in probes))
         return c
+    sound = [p for p in probes if p["responding"] and p["authoritative"] and p["rcode"] == "NOERROR"]
     for p in probes:
         if not p["responding"]:
-            if p["error"] == "timeout":
+            if p["error"].startswith("BadResponse") and any(q["host"] != p["host"] for q in sound):
+                # Malformed replies from one server while the others answer
+                # properly: often filtering of non-resolver addresses that
+                # ordinary resolvers never see, or an intermittent fault.
+                c.warn("ns_unreachable", f"Nameserver {p['host']} ({p['ip']}) sent malformed replies to direct "
+                       f"queries from this host ({p['error'].removeprefix('BadResponse: ')}), while the other "
+                       "nameservers answered properly", "The server may filter or rate-limit queries from "
+                       "addresses other than public resolvers', or have an intermittent fault; resolvers that hit "
+                       "it retry another nameserver. If it persists from other networks, report it to the DNS "
+                       "provider.")
+            elif p["error"] == "timeout":
                 c.fail("ns_unreachable", f"Nameserver {p['host']} ({p['ip']}) did not answer (timeout, after a retry)")
             else:
                 c.fail("ns_unreachable", f"Nameserver {p['host']} ({p['ip']}) gave an unusable response "

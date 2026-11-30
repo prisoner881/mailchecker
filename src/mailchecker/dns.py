@@ -333,19 +333,24 @@ class DNS:
                             resp = await dns.asyncquery.tcp(q, server_ip, timeout=t)
                 return resp, ""
             except dns.query.BadResponse:
-                # A reply that doesn't match the query. Ask once more without
-                # matching, to keep a good reply from an erratic server or
-                # record what the bad one looked like.
-                try:
-                    async with self._sem:
-                        self.queries += 1
-                        raw = await _raw_udp(q, server_ip, t)
-                except Exception:  # noqa: BLE001
-                    raw = None
-                if raw is not None and q.is_response(raw) and not raw.flags & dns.flags.TC:
-                    return raw, ""
-                err = ("BadResponse: the reply did not match the query"
-                       + (f" ({reply_mismatch(q, raw)})" if raw is not None and not q.is_response(raw) else ""))
+                # A reply that doesn't match the query. Ask again without
+                # matching, at once and after a short pause, to keep a good
+                # reply from an erratic server or record what the bad one
+                # looked like.
+                raw = None
+                for pause in (0.0, BAD_REPLY_PAUSE):
+                    if pause:
+                        await asyncio.sleep(pause)
+                    try:
+                        async with self._sem:
+                            self.queries += 1
+                            raw = await _raw_udp(q, server_ip, t)
+                    except Exception:  # noqa: BLE001
+                        raw = None
+                    if raw is not None and q.is_response(raw) and not raw.flags & dns.flags.TC:
+                        return raw, ""
+                err = ("BadResponse: reply did not match the query"
+                       + (f": {reply_mismatch(q, raw)}" if raw is not None and not q.is_response(raw) else ""))
                 break
             except Exception as e:  # noqa: BLE001
                 name_ = type(e).__name__
@@ -362,6 +367,9 @@ class DNS:
             except Exception:  # noqa: BLE001 - keep the UDP error, it is the more telling one
                 pass
         return None, err
+
+
+BAD_REPLY_PAUSE = 1.0  # seconds before the last retry of a server whose reply didn't match
 
 
 async def _raw_udp(q, server_ip: str, timeout: float):

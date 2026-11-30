@@ -320,7 +320,20 @@ def test_unusable_response_is_not_called_a_timeout():
     ctx.dns.query_server = fake
     c = run(ns_mod.run(ctx))
     f = next(x for x in c.findings if x.id == "nameservers.ns_unreachable")
-    assert "gave an unusable response (BadResponse" in f.message
+    assert f.status.value == "WARN" and "sent malformed replies" in f.message and "while the other" in f.message
+
+    # Other unusable responses, or no sound sibling, stay FAIL.
+    async def fake2(ip, name, rdtype, **kw):
+        if ip == "192.0.2.2":
+            return None, "ConnectionResetError: reset"
+        return await fake(ip, name, rdtype)
+
+    ctx = make_ctx(zone)
+    ctx.dns.backend.supports_direct = True
+    ctx.dns.query_server = fake2
+    c = run(ns_mod.run(ctx))
+    f = next(x for x in c.findings if x.id == "nameservers.ns_unreachable")
+    assert f.status.value == "FAIL" and "gave an unusable response (ConnectionResetError" in f.message
 
 
 def test_unanswered_parent_is_reported_not_silent():
@@ -411,6 +424,7 @@ def test_mismatched_reply_is_retried_and_described(monkeypatch):
 
     monkeypatch.setattr(dns.asyncquery, "udp", bad_udp)
     monkeypatch.setattr(dns.asyncquery, "tcp", no_tcp)
+    monkeypatch.setattr(mdns, "BAD_REPLY_PAUSE", 0.01)
     ctx = make_ctx({})
     ctx.dns.backend.supports_direct = True
 
@@ -431,3 +445,31 @@ def test_mismatched_reply_is_retried_and_described(monkeypatch):
     monkeypatch.setattr(mdns, "_raw_udp", bad_raw)
     resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "SOA", timeout=0.1))
     assert resp is None and "no question section" in err and "rcode NOERROR" in err
+
+
+def test_mismatched_reply_gets_a_delayed_retry(monkeypatch):
+    import dns.asyncquery
+    import dns.message
+    import dns.query
+
+    from mailchecker import dns as mdns
+
+    async def bad_udp(q, where, **kw):
+        raise dns.query.BadResponse
+
+    calls = []
+
+    async def raw(q, ip, t):  # bad at once, good after the pause
+        calls.append(1)
+        r = dns.message.make_response(q)
+        if len(calls) == 1:
+            r.question = []
+        return r
+
+    monkeypatch.setattr(dns.asyncquery, "udp", bad_udp)
+    monkeypatch.setattr(mdns, "_raw_udp", raw)
+    monkeypatch.setattr(mdns, "BAD_REPLY_PAUSE", 0.01)
+    ctx = make_ctx({})
+    ctx.dns.backend.supports_direct = True
+    resp, err = run(ctx.dns.query_server("192.0.2.53", "example.com", "SOA", timeout=0.1))
+    assert resp is not None and err == "" and len(calls) == 2
