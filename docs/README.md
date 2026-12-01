@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **1.0.4** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 1.0.4`. `mailchecker --version` prints that line too.
+Current version: **1.1.2** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 1.1.2`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -222,11 +222,15 @@ Settings come from the command line, environment variables, or a `.env` file in 
 
 ## Development
 
+For maintainers taking over the project, [HANDOFF.md](HANDOFF.md) covers the architecture, design decisions, validation history, release process and maintenance tasks.
+
 ```bash
 source start-venv.sh
 pytest
 ```
 
 The tests need no network. DNS comes from an in-memory zone, and a small local DNS server exercises the real resolver backend. SMTP is tested against a local fake server that offers STARTTLS with a throwaway certificate, so the relay scenarios run without touching the internet. WHOIS is tested against a local fake server too. BIMI chains are tested with generated certificate chains, plus one real published mark certificate validated at a fixed date. HTTPS fetches are mocked.
+
+`tools/compare_runs.py OLD_DIR NEW_DIR` compares two batch runs' CSV output, domain by domain, for regression checks.
 
 Versioning (from 1.0.0): bug fixes and severity or wording corrections bump the last number (1.0.1, …). New checks and features bump the middle number (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding identifiers, bump the first number (2.0.0).
