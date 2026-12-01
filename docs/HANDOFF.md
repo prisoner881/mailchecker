@@ -67,6 +67,7 @@ docs/
   README.md               user documentation
   CHANGELOG.md            every version since 0.1.0
   HANDOFF.md              this document
+  DATA-SOURCES.md         provenance of the bundled data files
 src/mailchecker/
   __init__.py             version, name, tagline (the banner text)
   __main__.py             python -m mailchecker
@@ -91,7 +92,6 @@ src/mailchecker/
     dkim_selectors.txt    ~150 common selectors, by prevalence
     svg_tiny_ps.rng       BIMI SVG Tiny PS schema (RELAX NG)
     bimi_roots.pem        Mark Verifying Authority roots
-    SOURCES.txt           provenance of the bundled data
 tests/                    154 tests; helpers.py holds the in-memory DNS (FakeBackend)
 tools/
   compare_runs.py         diffs two batch runs' CSV output (regression checks)
@@ -328,7 +328,7 @@ These items need periodic attention because the outside world changes.
 ### Other bundled data
 
 - **Common selectors (`data/dkim_selectors.txt`):** one per line, by prevalence. Service-specific selectors belong in `providers.py`.
-- **BIMI roots (`data/bimi_roots.pem`):** taken from the BIMI Group's issuer page. Re-check when the BIMI Group adds or retires a Mark Verifying Authority, and record the source URL and fingerprint in `data/SOURCES.txt`. Users can add roots with `--bimi-roots`.
+- **BIMI roots (`data/bimi_roots.pem`):** taken from the BIMI Group's issuer page. Re-check when the BIMI Group adds or retires a Mark Verifying Authority, and record the source URL and fingerprint in the PEM file and in [DATA-SOURCES.md](DATA-SOURCES.md). Users can add roots with `--bimi-roots`.
 - **Public suffix list:** comes with `tldextract`, as a bundled snapshot. Update it by upgrading `tldextract`.
 - **SVG Tiny PS schema (`data/svg_tiny_ps.rng`):** update only if the BIMI Group publishes a new version.
 
