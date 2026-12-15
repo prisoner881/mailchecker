@@ -7,6 +7,11 @@ the last number (1.0.1, …). New checks and features bump the middle number
 (1.1.0, …). Changes that break the CSV or JSON layout, or rename finding
 identifiers, bump the first number (2.0.0).
 
+## 1.2.0 — 2026-12-15
+
+### Added
+- **Public sources through a shared cache** ([sourcecache](https://github.com/prisoner881/sourcecache)), off unless set: `--source-proxy` / `MAILCHECKER_SOURCE_PROXY` and `--source-ca` / `MAILCHECKER_SOURCE_CA`. RDAP, WHOIS, Certificate Transparency and DNS over HTTPS then go through it; hosts it does not serve are asked directly. The domain's own servers never go through it: MTA-STS and BIMI files, SMTP and TLS checks of the MX hosts, and the questions put to the domain's own nameservers. Point `--resolver` at its DNS listener for recursive lookups. A run stops at the start if the cache does not answer.
+
 ## 1.1.2 — 2026-11-30
 
 ### Changed

@@ -14,17 +14,76 @@ def system_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
+def _not_a_source(url: str, exc: Exception) -> bool:
+    """The source cache refused the host: a 403 to the CONNECT (https), a closed connection (http).
+    A cache that is down raises ConnectError instead, and that stays a failure."""
+    if isinstance(exc, httpx.ProxyError):
+        return str(exc).startswith("403")
+    return isinstance(exc, httpx.RemoteProtocolError) and url.lower().startswith("http://")
+
+
 class Http:
-    def __init__(self, timeout: float = 10.0):
+    """``client`` talks to the domain's own servers, always directly. ``source_get``/``source_post`` are
+    for public sources (RDAP, Certificate Transparency, DNS over HTTPS): through the shared source
+    cache (sourcecache) when one is set, else the same direct client."""
+
+    def __init__(self, timeout: float = 10.0, source_proxy: str = "", source_ca: str = ""):
         self.client = httpx.AsyncClient(
             headers={"User-Agent": USER_AGENT},
             timeout=timeout,
             follow_redirects=False,
             verify=system_ssl_context(),
         )
+        self.source: httpx.AsyncClient | None = None
+        if source_proxy:
+            ctx = system_ssl_context()
+            if source_ca:
+                ctx.load_verify_locations(cafile=source_ca)
+            self.source = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=timeout,
+                                            follow_redirects=False, verify=ctx, proxy=source_proxy,
+                                            trust_env=False)
+        self.direct_hosts: set[str] = set()  # hosts the source cache does not serve
+
+    async def source_request(self, method: str, url: str, **kw) -> httpx.Response:
+        host = httpx.URL(url).host
+        if self.source is not None and host not in self.direct_hosts:
+            try:
+                return await self.source.request(method, url, **kw)
+            except (httpx.ProxyError, httpx.RemoteProtocolError) as exc:
+                if not _not_a_source(url, exc):
+                    raise
+                self.direct_hosts.add(host)
+        return await self.client.request(method, url, **kw)
+
+    async def source_get(self, url: str, **kw) -> httpx.Response:
+        return await self.source_request("GET", url, **kw)
+
+    async def source_post(self, url: str, **kw) -> httpx.Response:
+        return await self.source_request("POST", url, **kw)
 
     async def close(self) -> None:
         await self.client.aclose()
+        if self.source is not None:
+            await self.source.aclose()
+
+
+def source_cache_problem(proxy: str, ca: str = "") -> str:
+    """Why the source cache cannot be used, or "". Checked before a run: otherwise every source lookup
+    of the run would fail and the findings would rest on missing data."""
+    import os
+    import socket
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(proxy)
+    if parts.scheme != "http" or not parts.hostname or not parts.port:
+        return f"--source-proxy: not an address like http://127.0.0.1:3128: {proxy}"
+    if ca and not os.path.isfile(ca):
+        return f"--source-ca: no such file: {ca}"
+    try:
+        socket.create_connection((parts.hostname, parts.port), 5).close()
+    except OSError as exc:
+        return f"the source cache at {proxy} does not answer ({type(exc).__name__})"
+    return ""
 
 
 def peer_certificate(response: httpx.Response) -> dict | None:

@@ -14,7 +14,7 @@ It covers most of the DNS-based email tests run by popular online email diagnost
 * **Blocklist results you can trust.** Blocklists that refuse a query answer with special codes. The tool recognizes those codes and does not report them as listings. It also health-checks each list before using it.
 * **BIMI checked end to end.** The logo is validated against the official SVG Tiny Portable/Secure schema. The mark certificate's chain is validated against the roots of the certificate authorities the BIMI Group recognizes. The logo embedded in the certificate is compared with the published one.
 
-Current version: **1.1.2** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 1.1.2`. `mailchecker --version` prints that line too.
+Current version: **1.2.0** (see [CHANGELOG.md](CHANGELOG.md)). Every run starts with a small framed banner naming the tool and its version. It is printed on stderr, so CSV and JSON output on stdout stays clean. When stderr isn't a terminal (logs, pipes, CI), the banner is the plain line `mailchecker 1.2.0`. `mailchecker --version` prints that line too.
 
 ## Install
 
@@ -201,6 +201,16 @@ Mailbox providers decide independently which authorities they accept, so a valid
 ## Configuration
 
 Settings come from the command line, environment variables, or a `.env` file in the working directory. Command-line options win. Without `-v`, the console shows the key INFO findings only; when a check's status is INFO because of other INFO findings, those are shown too, so every status has a visible reason. See [`.env.example`](../.env.example) for every variable, including resolvers, the DoH endpoint, blocklist keys, extra BIMI roots, the WHOIS switch, the EHLO name, the port-25 test host, the relay-probe addresses, worker count, always-tried DKIM selectors, and switches for Certificate Transparency, DNSSEC selector discovery and RDAP.
+
+## Shared source cache (optional)
+
+With [sourcecache](https://github.com/prisoner881/sourcecache) running:
+
+```
+mailchecker example.com --source-proxy http://127.0.0.1:3128 --source-ca /path/to/sourcecache-ca.pem --resolver 127.0.0.2
+```
+
+RDAP, WHOIS, Certificate Transparency and DNS over HTTPS go through its proxy (`MAILCHECKER_SOURCE_PROXY`, `MAILCHECKER_SOURCE_CA`), and `--resolver` points recursive lookups at its DNS listener. Blocklist lookups (`--dnsbl-resolver`) can stay on your own resolver; through the listener they are cached for their records' TTL. What touches the domain itself never goes through it: MTA-STS and BIMI files, SMTP and TLS checks of the MX hosts, and the questions put to the domain's own nameservers. Don't use `HTTPS_PROXY` for this: it would apply to those requests too.
 
 ## Data sources
 

@@ -265,7 +265,7 @@ async def _ct_selectors(ctx: Ctx) -> tuple[list[str], bool]:
     sels: list[str] = []
     ok = False
     try:
-        r = await ctx.http.client.get("https://crt.sh/", params={"q": f"%._domainkey.{ctx.domain}", "output": "json"},
+        r = await ctx.http.source_get("https://crt.sh/", params={"q": f"%._domainkey.{ctx.domain}", "output": "json"},
                                       timeout=20)
         if r.status_code == 200:
             ok = True

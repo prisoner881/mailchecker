@@ -32,7 +32,7 @@ def build_run(settings: Settings, http: Http) -> RunState:
         bl = main
     from .whois import Whois
 
-    return RunState(settings=settings, dns=main, dnsbl_dns=bl, http=http, whois=Whois(port=settings.whois_port))
+    return RunState(settings=settings, dns=main, dnsbl_dns=bl, http=http, whois=Whois(port=settings.whois_port, proxy=settings.source_proxy))
 
 
 async def _guard(ctx: Ctx, name: str, coro) -> None:
@@ -104,7 +104,7 @@ async def evaluate_all(settings: Settings, domains: list[str],
                        on_start: Callable[[str], None] | None = None,
                        on_step: Callable[[str, str], None] | None = None,
                        on_done: Callable[[DomainReport], None] | None = None) -> list[DomainReport]:
-    http = Http()
+    http = Http(source_proxy=settings.source_proxy, source_ca=settings.source_ca)
     run = build_run(settings, http)
     sem = asyncio.Semaphore(max(1, settings.workers))
     results: list[DomainReport | None] = [None] * len(domains)

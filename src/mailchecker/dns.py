@@ -205,7 +205,7 @@ class DohBackend(DnsBackend):
 
     async def resolve(self, name: str, rdtype: str) -> Answer:
         try:
-            r = await self.http.client.get(
+            r = await self.http.source_get(
                 self.url,
                 params={"name": name, "type": rdtype},
                 headers={"accept": "application/dns-json"},

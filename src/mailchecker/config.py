@@ -54,6 +54,8 @@ class Settings:
     helo_name: str = ""
     smtp_timeout: float = 15.0
     smtp_port: int = 25  # only changed by tests
+    source_proxy: str = ""  # shared cache for public sources (sourcecache); never the domain's own servers
+    source_ca: str = ""  # its CA certificate
     whois_port: int = 43  # only changed by tests
     max_mx: int = 5  # MX hosts probed per domain
     smtp_canary: str = "gmail-smtp-in.l.google.com"  # port-25 egress test target
@@ -80,6 +82,8 @@ class Settings:
         except ImportError:  # pragma: no cover
             pass
         s = cls()
+        s.source_proxy = os.environ.get("MAILCHECKER_SOURCE_PROXY", "").strip()
+        s.source_ca = os.environ.get("MAILCHECKER_SOURCE_CA", "").strip()
         s.dns_mode = os.environ.get("MAILCHECKER_DNS_MODE", s.dns_mode) or s.dns_mode
         s.resolvers = _env_list("MAILCHECKER_RESOLVERS")
         s.dnsbl_resolvers = _env_list("MAILCHECKER_DNSBL_RESOLVERS")

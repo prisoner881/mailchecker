@@ -17,7 +17,7 @@ async def fetch_status(http, path: str) -> tuple[dict[str, Any] | None, str]:
     last = "error"
     for attempt in range(2):
         try:
-            r = await http.client.get(f"{RDAP_BASE}/{path}", follow_redirects=True, timeout=12,
+            r = await http.source_get(f"{RDAP_BASE}/{path}", follow_redirects=True, timeout=12,
                                       headers={"accept": "application/rdap+json, application/json"})
             if r.status_code == 200:
                 return r.json(), "ok"

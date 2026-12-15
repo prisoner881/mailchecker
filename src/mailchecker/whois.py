@@ -84,8 +84,9 @@ def parse(text: str) -> dict:
 class Whois:
     """Per-run WHOIS client with server discovery and per-server pacing."""
 
-    def __init__(self, port: int = 43, timeout: float = 10.0):
+    def __init__(self, port: int = 43, timeout: float = 10.0, proxy: str = ""):
         self.port = port
+        self.proxy = proxy  # the source cache: CONNECT <server>:43 through it
         self.timeout = timeout
         self._servers: dict[str, str | None] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -95,7 +96,7 @@ class Whois:
         async with lock:
             writer = None
             try:
-                reader, writer = await asyncio.wait_for(asyncio.open_connection(server, self.port), self.timeout)
+                reader, writer = await asyncio.wait_for(self._open(server), self.timeout)
                 writer.write(f"{q}\r\n".encode())
                 await writer.drain()
                 chunks, size = [], 0
@@ -112,6 +113,24 @@ class Whois:
                 if writer is not None:
                     writer.close()
                 await asyncio.sleep(SPACING)
+
+    async def _open(self, server: str):
+        if not self.proxy or self.port != 43:
+            return await asyncio.open_connection(server, self.port)
+        from urllib.parse import urlsplit
+
+        p = urlsplit(self.proxy)
+        reader, writer = await asyncio.open_connection(p.hostname, p.port)
+        try:
+            writer.write(f"CONNECT {server}:43 HTTP/1.1\r\nHost: {server}:43\r\n\r\n".encode())
+            await writer.drain()
+            head = await reader.readuntil(b"\r\n\r\n")
+            if head.split(None, 2)[1:2] != [b"200"]:
+                raise ConnectionError(f"the source cache refused {server}:43")
+        except BaseException:
+            writer.close()
+            raise
+        return reader, writer
 
     async def registry_server(self, tld: str) -> str | None:
         if tld not in self._servers:
