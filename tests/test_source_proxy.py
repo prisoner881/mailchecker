@@ -103,3 +103,35 @@ def test_problems_are_found_before_a_run(tmp_path, monkeypatch):
     assert "not an address" in source_cache_problem("127.0.0.1:3128")
     assert "no such file" in source_cache_problem("http://127.0.0.1:3128", str(tmp_path / "none.pem"))
     assert "does not answer" in source_cache_problem("http://127.0.0.1:3128")
+
+
+def test_bimi_files_go_through_the_web_port_and_mta_sts_never():
+    async def t():
+        http = Http(source_proxy="http://127.0.0.1:3128", web_proxy="http://127.0.0.1:3129")
+        seen = []
+
+        def web(request):
+            seen.append(("web", request.url.host, request.url.path))
+            if request.url.host == "dead.example":
+                return httpx.Response(502, text="no connection", headers={"X-Source-Cache": "ERROR"})
+            if request.url.path == "/old.svg":
+                return httpx.Response(301, headers={"Location": "https://cdn.example/logo.svg"})
+            return httpx.Response(200, text="<svg/>")
+
+        def direct(request):
+            seen.append(("direct", request.url.host, request.url.path))
+            return httpx.Response(200, text="version: STSv1")
+
+        http.web = httpx.AsyncClient(transport=httpx.MockTransport(web))
+        http.client = httpx.AsyncClient(transport=httpx.MockTransport(direct))
+        from mailchecker.http import get_with_retry
+
+        r = await get_with_retry(http, "https://brand.example/old.svg", web=True, follow_redirects=True)
+        assert r.text == "<svg/>"  # each hop through the web port
+        with pytest.raises(httpx.ConnectError):  # the cache's error: no answer, not the site's 502
+            await http.web_get("https://dead.example/logo.svg")
+        await get_with_retry(http, "https://mta-sts.example.com/.well-known/mta-sts.txt")
+        assert seen == [("web", "brand.example", "/old.svg"), ("web", "cdn.example", "/logo.svg"),
+                        ("web", "dead.example", "/logo.svg"),
+                        ("direct", "mta-sts.example.com", "/.well-known/mta-sts.txt")]
+    asyncio.run(t())

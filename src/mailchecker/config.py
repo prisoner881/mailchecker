@@ -56,6 +56,7 @@ class Settings:
     smtp_port: int = 25  # only changed by tests
     source_proxy: str = ""  # shared cache for public sources (sourcecache); never the domain's own servers
     source_ca: str = ""  # its CA certificate
+    web_proxy: str = ""  # its web port: BIMI logos and mark certificates (never the MTA-STS policy)
     whois_port: int = 43  # only changed by tests
     max_mx: int = 5  # MX hosts probed per domain
     smtp_canary: str = "gmail-smtp-in.l.google.com"  # port-25 egress test target
@@ -84,6 +85,7 @@ class Settings:
         s = cls()
         s.source_proxy = os.environ.get("MAILCHECKER_SOURCE_PROXY", "").strip()
         s.source_ca = os.environ.get("MAILCHECKER_SOURCE_CA", "").strip()
+        s.web_proxy = os.environ.get("MAILCHECKER_WEB_PROXY", "").strip()
         s.dns_mode = os.environ.get("MAILCHECKER_DNS_MODE", s.dns_mode) or s.dns_mode
         s.resolvers = _env_list("MAILCHECKER_RESOLVERS")
         s.dnsbl_resolvers = _env_list("MAILCHECKER_DNSBL_RESOLVERS")

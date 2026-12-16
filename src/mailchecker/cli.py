@@ -51,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "through this shared cache (sourcecache), e.g. http://127.0.0.1:3128; the domain's own "
                           "servers are never contacted through it (env: MAILCHECKER_SOURCE_PROXY)")
     dns.add_argument("--source-ca", metavar="FILE", help="the source cache's CA certificate (env: MAILCHECKER_SOURCE_CA)")
+    dns.add_argument("--web-proxy", metavar="URL",
+                     help="fetch BIMI logos and mark certificates through the source cache's web port, which keeps "
+                          "them, e.g. http://127.0.0.1:3129; the MTA-STS policy is always fetched directly, as its "
+                          "check reads the host's live certificate (env: MAILCHECKER_WEB_PROXY)")
     dns.add_argument("--dnsbl-resolver", action="append", default=[], metavar="IP",
                      help="resolver for blocklist lookups only (repeatable); use your own, as several "
                           "blocklists refuse queries from public resolvers")
@@ -126,6 +130,8 @@ def apply_args(settings: Settings, args: argparse.Namespace) -> Settings:
         s.source_proxy = args.source_proxy
     if args.source_ca:
         s.source_ca = args.source_ca
+    if args.web_proxy:
+        s.web_proxy = args.web_proxy
     if args.no_whois:
         s.whois = False
     if args.bimi_roots:
@@ -193,10 +199,12 @@ def main(argv: list[str] | None = None) -> int:
                   "(RCPT TO only; no message is sent).[/dim]")
     fmt = output_format(args)
 
-    if settings.source_proxy:
+    for proxy in (settings.source_proxy, settings.web_proxy):
+        if not proxy:
+            continue
         from .http import source_cache_problem
 
-        why = source_cache_problem(settings.source_proxy, settings.source_ca)
+        why = source_cache_problem(proxy, settings.source_ca)
         if why:
             print(f"mailchecker: {why}", file=sys.stderr)
             return 2

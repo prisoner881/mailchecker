@@ -27,7 +27,7 @@ class Http:
     for public sources (RDAP, Certificate Transparency, DNS over HTTPS): through the shared source
     cache (sourcecache) when one is set, else the same direct client."""
 
-    def __init__(self, timeout: float = 10.0, source_proxy: str = "", source_ca: str = ""):
+    def __init__(self, timeout: float = 10.0, source_proxy: str = "", source_ca: str = "", web_proxy: str = ""):
         self.client = httpx.AsyncClient(
             headers={"User-Agent": USER_AGENT},
             timeout=timeout,
@@ -42,6 +42,16 @@ class Http:
             self.source = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=timeout,
                                             follow_redirects=False, verify=ctx, proxy=source_proxy,
                                             trust_env=False)
+        # Optional: files the domain publishes whose content is all that is checked (BIMI logos and mark
+        # certificates) through the shared cache's web port, which keeps them. The MTA-STS policy stays
+        # direct: its check reads the host's live TLS certificate.
+        self.web: httpx.AsyncClient | None = None
+        if web_proxy:
+            ctx = system_ssl_context()
+            if source_ca:
+                ctx.load_verify_locations(cafile=source_ca)
+            self.web = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=max(timeout, 45.0),
+                                         follow_redirects=False, verify=ctx, proxy=web_proxy, trust_env=False)
         self.direct_hosts: set[str] = set()  # hosts the source cache does not serve
 
     async def source_request(self, method: str, url: str, **kw) -> httpx.Response:
@@ -61,10 +71,33 @@ class Http:
     async def source_post(self, url: str, **kw) -> httpx.Response:
         return await self.source_request("POST", url, **kw)
 
+    async def web_get(self, url: str, **kw) -> httpx.Response:
+        """GET a file the domain publishes: through the web port when set, else directly. The cache's
+        error for a site it could not reach is raised as a connection error, not taken for the site's."""
+        if self.web is None:
+            return await self.client.get(url, **kw)
+        if kw.get("follow_redirects"):  # each hop through the web port, as the cache keeps them
+            kw.pop("follow_redirects")
+            for _ in range(10):
+                r = await self._web_once(url, **kw)
+                if r.status_code not in (301, 302, 303, 307, 308) or "location" not in r.headers:
+                    return r
+                url = str(r.url.join(r.headers["location"]))
+            return r
+        return await self._web_once(url, **kw)
+
+    async def _web_once(self, url: str, **kw) -> httpx.Response:
+        r = await self.web.get(url, **kw)
+        if r.headers.get("x-source-cache", "").startswith("ERROR"):
+            raise httpx.ConnectError(f"via the source cache: {r.text.strip()[:200]}")
+        return r
+
     async def close(self) -> None:
         await self.client.aclose()
         if self.source is not None:
             await self.source.aclose()
+        if self.web is not None:
+            await self.web.aclose()
 
 
 def source_cache_problem(proxy: str, ca: str = "") -> str:
@@ -99,14 +132,15 @@ def peer_certificate(response: httpx.Response) -> dict | None:
 TRANSIENT = (httpx.TimeoutException, httpx.ProxyError, httpx.RemoteProtocolError, httpx.ReadError)
 
 
-async def get_with_retry(http: "Http", url: str, **kw) -> httpx.Response:
+async def get_with_retry(http: "Http", url: str, web: bool = False, **kw) -> httpx.Response:
     """GET, retried once after a timeout or a dropped connection. Raises the
     last error; callers treat TRANSIENT errors as "could not check", not as
-    a fault of the remote site."""
+    a fault of the remote site. ``web``: through the shared cache's web port when one is set."""
     import asyncio
 
+    get = http.web_get if web else http.client.get
     try:
-        return await http.client.get(url, **kw)
+        return await get(url, **kw)
     except TRANSIENT:
         await asyncio.sleep(1.0)
-        return await http.client.get(url, **kw)
+        return await get(url, **kw)

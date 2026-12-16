@@ -274,7 +274,7 @@ async def _fetch(ctx: Ctx, url: str):
     from ..http import TRANSIENT, get_with_retry
 
     try:
-        r = await get_with_retry(ctx.http, url, timeout=15, follow_redirects=True)
+        r = await get_with_retry(ctx.http, url, web=True, timeout=15, follow_redirects=True)
         return r, "", False
     except TRANSIENT as e:
         return None, f"{type(e).__name__}: {e}"[:200], True

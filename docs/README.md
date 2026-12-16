@@ -210,7 +210,7 @@ With [sourcecache](https://github.com/prisoner881/sourcecache) running:
 mailchecker example.com --source-proxy http://127.0.0.1:3128 --source-ca /path/to/sourcecache-ca.pem --resolver 127.0.0.2
 ```
 
-RDAP, WHOIS, Certificate Transparency and DNS over HTTPS go through its proxy (`MAILCHECKER_SOURCE_PROXY`, `MAILCHECKER_SOURCE_CA`), and `--resolver` points recursive lookups at its DNS listener. Blocklist lookups (`--dnsbl-resolver`) can stay on your own resolver; through the listener they are cached for their records' TTL. What touches the domain itself never goes through it: MTA-STS and BIMI files, SMTP and TLS checks of the MX hosts, and the questions put to the domain's own nameservers. Don't use `HTTPS_PROXY` for this: it would apply to those requests too.
+RDAP, WHOIS, Certificate Transparency and DNS over HTTPS go through its proxy (`MAILCHECKER_SOURCE_PROXY`, `MAILCHECKER_SOURCE_CA`), and `--resolver` points recursive lookups at its DNS listener. Blocklist lookups (`--dnsbl-resolver`) can stay on your own resolver; through the listener they are cached for their records' TTL. With `--web-proxy http://127.0.0.1:3129` (`MAILCHECKER_WEB_PROXY`), BIMI logos and mark certificates are fetched through its web port, which keeps them. The rest of what touches the domain itself never goes through it: the MTA-STS policy (its check reads the policy host's live TLS certificate, which a cached copy cannot show), SMTP and TLS checks of the MX hosts, and the questions put to the domain's own nameservers. Don't use `HTTPS_PROXY` for this: it would apply to those requests too.
 
 ## Data sources
 
