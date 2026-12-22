@@ -21,18 +21,20 @@ def build_run(settings: Settings, http: Http) -> RunState:
     def backend(servers: list[str]):
         if settings.dns_mode == "doh":
             return DohBackend(http, settings.doh_url, timeout=settings.dns_timeout + 3)
-        return SystemBackend(servers or None, timeout=settings.dns_timeout)
+        return SystemBackend(servers or None, timeout=settings.dns_timeout, fresh_after=settings.fresh_after)
 
     # DoH services rate-limit bursts; a smaller window avoids timeouts.
     main = DNS(backend(settings.resolvers), concurrency=24 if settings.dns_mode == "doh" else 64,
                timeout=settings.dns_timeout)
     if settings.dnsbl_resolvers:
-        bl = DNS(SystemBackend(settings.dnsbl_resolvers, timeout=settings.dns_timeout), timeout=settings.dns_timeout)
+        bl = DNS(SystemBackend(settings.dnsbl_resolvers, timeout=settings.dns_timeout, fresh_after=settings.fresh_after),
+                 timeout=settings.dns_timeout)
     else:
         bl = main
     from .whois import Whois
 
-    return RunState(settings=settings, dns=main, dnsbl_dns=bl, http=http, whois=Whois(port=settings.whois_port, proxy=settings.source_proxy))
+    return RunState(settings=settings, dns=main, dnsbl_dns=bl, http=http, whois=Whois(port=settings.whois_port, proxy=settings.source_proxy,
+                                                                                      fresh_after=settings.fresh_after))
 
 
 async def _guard(ctx: Ctx, name: str, coro) -> None:
@@ -104,7 +106,8 @@ async def evaluate_all(settings: Settings, domains: list[str],
                        on_start: Callable[[str], None] | None = None,
                        on_step: Callable[[str, str], None] | None = None,
                        on_done: Callable[[DomainReport], None] | None = None) -> list[DomainReport]:
-    http = Http(source_proxy=settings.source_proxy, source_ca=settings.source_ca, web_proxy=settings.web_proxy)
+    http = Http(source_proxy=settings.source_proxy, source_ca=settings.source_ca, web_proxy=settings.web_proxy,
+                fresh_after=settings.fresh_after)
     run = build_run(settings, http)
     sem = asyncio.Semaphore(max(1, settings.workers))
     results: list[DomainReport | None] = [None] * len(domains)

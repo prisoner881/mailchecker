@@ -57,6 +57,7 @@ class Settings:
     source_proxy: str = ""  # shared cache for public sources (sourcecache); never the domain's own servers
     source_ca: str = ""  # its CA certificate
     web_proxy: str = ""  # its web port: BIMI logos and mark certificates (never the MTA-STS policy)
+    fresh_after: float | None = None  # --fresh: the source cache refetches anything it stored before this
     whois_port: int = 43  # only changed by tests
     max_mx: int = 5  # MX hosts probed per domain
     smtp_canary: str = "gmail-smtp-in.l.google.com"  # port-25 egress test target

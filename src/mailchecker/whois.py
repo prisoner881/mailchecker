@@ -84,9 +84,10 @@ def parse(text: str) -> dict:
 class Whois:
     """Per-run WHOIS client with server discovery and per-server pacing."""
 
-    def __init__(self, port: int = 43, timeout: float = 10.0, proxy: str = ""):
+    def __init__(self, port: int = 43, timeout: float = 10.0, proxy: str = "", fresh_after: float | None = None):
         self.port = port
         self.proxy = proxy  # the source cache: CONNECT <server>:43 through it
+        self.fresh_after = fresh_after  # --fresh: the source cache asks again what it stored before this
         self.timeout = timeout
         self._servers: dict[str, str | None] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -122,7 +123,10 @@ class Whois:
         p = urlsplit(self.proxy)
         reader, writer = await asyncio.open_connection(p.hostname, p.port)
         try:
-            writer.write(f"CONNECT {server}:43 HTTP/1.1\r\nHost: {server}:43\r\n\r\n".encode())
+            from .sharedcache import fresh_headers
+
+            extra = "".join(f"{k}: {v}\r\n" for k, v in fresh_headers(self.fresh_after).items())
+            writer.write(f"CONNECT {server}:43 HTTP/1.1\r\nHost: {server}:43\r\n{extra}\r\n".encode())
             await writer.drain()
             head = await reader.readuntil(b"\r\n\r\n")
             if head.split(None, 2)[1:2] != [b"200"]:

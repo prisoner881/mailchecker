@@ -27,7 +27,11 @@ class Http:
     for public sources (RDAP, Certificate Transparency, DNS over HTTPS): through the shared source
     cache (sourcecache) when one is set, else the same direct client."""
 
-    def __init__(self, timeout: float = 10.0, source_proxy: str = "", source_ca: str = "", web_proxy: str = ""):
+    def __init__(self, timeout: float = 10.0, source_proxy: str = "", source_ca: str = "", web_proxy: str = "",
+                 fresh_after: float | None = None):
+        from .sharedcache import fresh_headers
+
+        cache_headers = {"User-Agent": USER_AGENT, **fresh_headers(fresh_after)}  # --fresh: refetch, once
         self.client = httpx.AsyncClient(
             headers={"User-Agent": USER_AGENT},
             timeout=timeout,
@@ -39,7 +43,7 @@ class Http:
             ctx = system_ssl_context()
             if source_ca:
                 ctx.load_verify_locations(cafile=source_ca)
-            self.source = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=timeout,
+            self.source = httpx.AsyncClient(headers=cache_headers, timeout=timeout,
                                             follow_redirects=False, verify=ctx, proxy=source_proxy,
                                             trust_env=False)
         # Optional: files the domain publishes whose content is all that is checked (BIMI logos and mark
@@ -50,7 +54,7 @@ class Http:
             ctx = system_ssl_context()
             if source_ca:
                 ctx.load_verify_locations(cafile=source_ca)
-            self.web = httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=max(timeout, 45.0),
+            self.web = httpx.AsyncClient(headers=cache_headers, timeout=max(timeout, 45.0),
                                          follow_redirects=False, verify=ctx, proxy=web_proxy, trust_env=False)
         self.direct_hosts: set[str] = set()  # hosts the source cache does not serve
 

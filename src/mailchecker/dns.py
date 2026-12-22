@@ -138,7 +138,7 @@ class SystemBackend(DnsBackend):
     name = "system"
     supports_direct = True
 
-    def __init__(self, nameservers: list[str] | None = None, timeout: float = 5.0):
+    def __init__(self, nameservers: list[str] | None = None, timeout: float = 5.0, fresh_after: float | None = None):
         import dns.asyncresolver
         import dns.flags
 
@@ -152,6 +152,10 @@ class SystemBackend(DnsBackend):
         # Ask for the AD bit (RFC 6840 5.7) so a validating resolver tells us
         # whether an answer is DNSSEC-authenticated, without needing DO.
         self.resolver.flags = dns.flags.RD | dns.flags.AD
+        if fresh_after:  # --fresh: the source cache's DNS listener asks again what it kept before then
+            from .sharedcache import fresh_dns_option
+
+            self.resolver.use_edns(0, 0, 1232, options=[fresh_dns_option(fresh_after)])
         self.nameservers = [str(n) for n in self.resolver.nameservers]
 
     async def resolve(self, name: str, rdtype: str) -> Answer:

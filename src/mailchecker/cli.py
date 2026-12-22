@@ -55,6 +55,13 @@ def build_parser() -> argparse.ArgumentParser:
                      help="fetch BIMI logos and mark certificates through the source cache's web port, which keeps "
                           "them, e.g. http://127.0.0.1:3129; the MTA-STS policy is always fetched directly, as its "
                           "check reads the host's live certificate (env: MAILCHECKER_WEB_PROXY)")
+    dns.add_argument("--no-source-cache", action="store_true",
+                     help="ask public sources directly; by default the shared source cache (sourcecache) is used "
+                          "when it is running (env: MAILCHECKER_SOURCE_CACHE=off)")
+    dns.add_argument("--fresh", action="store_true",
+                     help="the source cache fetches again every answer this run needs, even unexpired ones, keeps "
+                          "the new ones and serves them: for a domain that has just changed hands or registrar "
+                          "(env: MAILCHECKER_FRESH=1)")
     dns.add_argument("--dnsbl-resolver", action="append", default=[], metavar="IP",
                      help="resolver for blocklist lookups only (repeatable); use your own, as several "
                           "blocklists refuse queries from public resolvers")
@@ -198,6 +205,20 @@ def main(argv: list[str] | None = None) -> int:
         err.print("[dim]Open-relay probe enabled: MX hosts will be asked to accept outside recipients "
                   "(RCPT TO only; no message is sent).[/dim]")
     fmt = output_format(args)
+
+    from . import sharedcache
+
+    note = sharedcache.apply_defaults(settings, "mailchecker", "MAILCHECKER", off=args.no_source_cache)
+    if args.fresh or sharedcache.env_fresh("MAILCHECKER"):
+        if not settings.source_proxy:
+            print("mailchecker: --fresh needs the source cache (sourcecache); none is in use", file=sys.stderr)
+            return 2
+        import time
+
+        settings.fresh_after = time.time()
+        note += "; fresh data asked for"
+    if note and not args.quiet:
+        err.print(f"[dim]{note}[/dim]")
 
     for proxy in (settings.source_proxy, settings.web_proxy):
         if not proxy:
